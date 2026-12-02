@@ -72,6 +72,7 @@ export default function DietPlansTab({
   const [search, setSearch] = useState('');
   const [planFilter, setPlanFilter] = useState<'all' | 'assigned' | 'unassigned'>('all');
   const [selectedClientId, setSelectedClientId] = useState<string>('');
+  const builderRef = React.useRef<HTMLDivElement | null>(null);
 
   // Builder form state
   const [title, setTitle] = useState('');
@@ -348,10 +349,61 @@ export default function DietPlansTab({
         </div>
       </div>
 
-      {/* Main Split Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        {/* LEFT COLUMN: Client Selector Roster */}
-        <div className="lg:col-span-4 bg-[#111116] border border-white/[0.08] rounded-3xl p-4 sm:p-5 space-y-4">
+      {/* Compact Quick Client Switcher for Mobile & Tablet (< xl) so Diet Builder is visible immediately */}
+      <div className="xl:hidden bg-[#111116] border border-white/[0.08] rounded-2xl p-4 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <label htmlFor="diet-mobile-client-select" className="text-xs font-bold text-gray-300 uppercase tracking-wider">
+            Select Athlete ({filteredClients.length})
+          </label>
+          <div className="grid grid-cols-3 gap-1 bg-[#161620] p-1 rounded-xl border border-white/[0.06] text-[11px] font-bold sm:w-64">
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'assigned', label: 'Has Plan' },
+                { id: 'unassigned', label: 'Needs Plan' },
+              ] as const
+            ).map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setPlanFilter(f.id)}
+                className={`py-1.5 rounded-lg transition-colors cursor-pointer ${
+                  planFilter === f.id
+                    ? 'bg-crimson-600 text-white'
+                    : 'text-gray-400 hover:text-white'
+                }`}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <select
+          id="diet-mobile-client-select"
+          value={selectedClientId}
+          onChange={(e) => setSelectedClientId(e.target.value)}
+          className="w-full px-3.5 py-2.5 bg-[#161620] border border-white/15 rounded-xl text-xs font-semibold text-white focus:border-crimson-500 focus:outline-none min-h-[44px]"
+        >
+          {filteredClients.map((c) => {
+            const p = dietPlanByUserId.get(c.id);
+            return (
+              <option key={c.id} value={c.id} className="bg-[#14141d]">
+                {c.name} — {p ? `${p.dailyCalories} kcal (Assigned)` : 'No Plan Yet'} ({c.email})
+              </option>
+            );
+          })}
+          {filteredClients.length === 0 && (
+            <option value="" className="bg-[#14141d]">
+              No matching clients
+            </option>
+          )}
+        </select>
+      </div>
+
+      {/* Main Split Workspace (Stacked cleanly on tablets, side-by-side on xl+ desktops) */}
+      <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+        {/* LEFT COLUMN: Desktop Client Selector Roster (xl+ only; mobile/tablet uses compact selector above) */}
+        <div className="hidden xl:block xl:col-span-4 bg-[#111116] border border-white/[0.08] rounded-3xl p-4 sm:p-5 space-y-4">
           <div className="relative">
             <Search className="w-4 h-4 text-gray-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -399,7 +451,10 @@ export default function DietPlansTab({
                   <button
                     key={client.id}
                     type="button"
-                    onClick={() => setSelectedClientId(client.id)}
+                    onClick={() => {
+                      setSelectedClientId(client.id);
+                      builderRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                    }}
                     className={`w-full text-left p-3.5 rounded-2xl border transition-all cursor-pointer ${
                       isSelected
                         ? 'bg-crimson-950/35 border-crimson-500/70 shadow-md'
@@ -422,9 +477,9 @@ export default function DietPlansTab({
                       {client.email}
                     </span>
                     <div className="flex items-center justify-between text-[10px] text-gray-500 mt-1.5 font-mono">
-                      <span>{client.packageName || client.tier || 'Member'}</span>
+                      <span className="truncate">{client.packageName || client.tier || 'Member'}</span>
                       {client.monthlyWeightLossKg ? (
-                        <span className="text-amber-300">Goal: -{client.monthlyWeightLossKg}kg/mo</span>
+                        <span className="text-amber-300 shrink-0 ml-2">Goal: -{client.monthlyWeightLossKg}kg/mo</span>
                       ) : null}
                     </div>
                   </button>
@@ -435,7 +490,7 @@ export default function DietPlansTab({
         </div>
 
         {/* RIGHT COLUMN: Custom Diet Plan Builder */}
-        <div className="lg:col-span-8 bg-[#111116] border border-white/[0.08] rounded-3xl p-5 sm:p-7 space-y-6">
+        <div ref={builderRef} className="xl:col-span-8 bg-[#111116] border border-white/[0.08] rounded-3xl p-4 sm:p-6 lg:p-7 space-y-6">
           {!selectedClient ? (
             <div className="py-16 text-center text-gray-400 space-y-2">
               <User className="w-10 h-10 text-gray-600 mx-auto" />
@@ -491,41 +546,41 @@ export default function DietPlansTab({
               </div>
 
               {/* Client Biometrics & Calculated Calorie Reference Strip */}
-              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5 p-3.5 rounded-2xl bg-[#161620] border border-white/[0.06] text-xs">
-                <div>
-                  <span className="text-[10px] uppercase text-gray-500 font-bold block">Weight / Height</span>
-                  <span className="font-mono font-bold text-white block mt-0.5">
+              <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-5 gap-3 p-3.5 rounded-2xl bg-[#161620] border border-white/[0.06] text-xs">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase text-gray-500 font-bold block truncate">Weight / Height</span>
+                  <span className="font-mono font-bold text-white block mt-0.5 truncate">
                     {latestWeightByUserId.get(selectedClient.id)
                       ? `${latestWeightByUserId.get(selectedClient.id)} kg`
                       : 'No log'}{' '}
                     · {formatHeight(selectedClient.heightFt, selectedClient.heightIn)}
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase text-gray-500 font-bold block">BMI</span>
-                  <span className={`font-mono font-bold block mt-0.5 ${selectedClientCalc?.bmi?.textClass || 'text-gray-400'}`}>
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase text-gray-500 font-bold block truncate">BMI</span>
+                  <span className={`font-mono font-bold block mt-0.5 truncate ${selectedClientCalc?.bmi?.textClass || 'text-gray-400'}`}>
                     {selectedClientCalc?.bmi
                       ? `${selectedClientCalc.bmi.bmi} (${selectedClientCalc.bmi.category})`
                       : '—'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase text-gray-500 font-bold block">Maintenance (TDEE)</span>
-                  <span className="font-mono font-bold text-white block mt-0.5">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase text-gray-500 font-bold block truncate">Maintenance (TDEE)</span>
+                  <span className="font-mono font-bold text-white block mt-0.5 truncate">
                     {selectedClientCalc?.tdee ? `${selectedClientCalc.tdee.toLocaleString()} kcal` : '—'}
                   </span>
                 </div>
-                <div>
-                  <span className="text-[10px] uppercase text-amber-400/80 font-bold block">Monthly Goal</span>
-                  <span className="font-mono font-bold text-amber-300 block mt-0.5">
+                <div className="min-w-0">
+                  <span className="text-[10px] uppercase text-amber-400/80 font-bold block truncate">Monthly Goal</span>
+                  <span className="font-mono font-bold text-amber-300 block mt-0.5 truncate">
                     {selectedClient.monthlyWeightLossKg
                       ? `-${selectedClient.monthlyWeightLossKg} kg/mo`
                       : 'Maintenance'}
                   </span>
                 </div>
-                <div className="col-span-2 sm:col-span-1">
-                  <span className="text-[10px] uppercase text-emerald-400/80 font-bold block">Calc Daily Target</span>
-                  <span className="font-mono font-extrabold text-emerald-300 block mt-0.5">
+                <div className="min-w-0 col-span-2 sm:col-span-1">
+                  <span className="text-[10px] uppercase text-emerald-400/80 font-bold block truncate">Calc Daily Target</span>
+                  <span className="font-mono font-extrabold text-emerald-300 block mt-0.5 truncate">
                     {selectedClientCalc?.recommendedDailyCalories
                       ? `${selectedClientCalc.recommendedDailyCalories.toLocaleString()} kcal`
                       : 'Incomplete'}
@@ -601,9 +656,9 @@ export default function DietPlansTab({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
+                <div className="grid grid-cols-2 sm:grid-cols-3 2xl:grid-cols-5 gap-3">
                   <div>
-                    <label className="text-[11px] font-bold text-white block mb-1">Calories (kcal) *</label>
+                    <label className="text-[11px] font-bold text-white block mb-1 whitespace-nowrap">Calories (kcal) *</label>
                     <input
                       type="number"
                       required
@@ -615,7 +670,7 @@ export default function DietPlansTab({
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-bold text-amber-300 block mb-1">Protein (g) *</label>
+                    <label className="text-[11px] font-bold text-amber-300 block mb-1 whitespace-nowrap">Protein (g) *</label>
                     <input
                       type="number"
                       required
@@ -627,7 +682,7 @@ export default function DietPlansTab({
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-bold text-blue-400 block mb-1">Carbs (g) *</label>
+                    <label className="text-[11px] font-bold text-blue-400 block mb-1 whitespace-nowrap">Carbs (g) *</label>
                     <input
                       type="number"
                       required
@@ -639,7 +694,7 @@ export default function DietPlansTab({
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-bold text-orange-300 block mb-1">Fats (g) *</label>
+                    <label className="text-[11px] font-bold text-orange-300 block mb-1 whitespace-nowrap">Fats (g) *</label>
                     <input
                       type="number"
                       required
@@ -651,8 +706,8 @@ export default function DietPlansTab({
                     />
                   </div>
                   <div className="col-span-2 sm:col-span-1">
-                    <label className="text-[11px] font-bold text-cyan-400 flex items-center gap-1 mb-1">
-                      <Droplets className="w-3 h-3" /> Water (L) *
+                    <label className="text-[11px] font-bold text-cyan-400 flex items-center gap-1 mb-1 whitespace-nowrap">
+                      <Droplets className="w-3 h-3 shrink-0" /> <span>Water (L) *</span>
                     </label>
                     <input
                       type="number"
@@ -689,7 +744,7 @@ export default function DietPlansTab({
                       key={idx}
                       className="p-3.5 rounded-2xl bg-[#161620] border border-white/[0.07] space-y-2.5"
                     >
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-col sm:flex-row sm:items-center gap-2">
                         <input
                           type="text"
                           value={m.meal}
@@ -699,29 +754,31 @@ export default function DietPlansTab({
                             setMeals(next);
                           }}
                           placeholder="e.g. Meal 1 — Breakfast (07:30 AM)"
-                          className="flex-1 px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs font-bold text-amber-300 focus:border-crimson-500 focus:outline-none"
+                          className="flex-1 min-w-0 px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs font-bold text-amber-300 focus:border-crimson-500 focus:outline-none"
                         />
-                        <input
-                          type="text"
-                          value={m.macros}
-                          onChange={(e) => {
-                            const next = [...meals];
-                            next[idx] = { ...next[idx], macros: e.target.value };
-                            setMeals(next);
-                          }}
-                          placeholder="520 kcal | 42g P | 50g C | 14g F"
-                          className="w-48 sm:w-60 px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-[11px] font-mono text-gray-200 focus:border-crimson-500 focus:outline-none"
-                        />
-                        {meals.length > 1 && (
-                          <button
-                            type="button"
-                            onClick={() => setMeals(meals.filter((_, i) => i !== idx))}
-                            aria-label="Remove meal"
-                            className="p-2 rounded-lg bg-rose-950/40 hover:bg-rose-900/70 text-rose-300 border border-rose-700/40 cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="text"
+                            value={m.macros}
+                            onChange={(e) => {
+                              const next = [...meals];
+                              next[idx] = { ...next[idx], macros: e.target.value };
+                              setMeals(next);
+                            }}
+                            placeholder="520 kcal | 42g P | 50g C | 14g F"
+                            className="flex-1 sm:w-52 px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-[11px] font-mono text-gray-200 focus:border-crimson-500 focus:outline-none"
+                          />
+                          {meals.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => setMeals(meals.filter((_, i) => i !== idx))}
+                              aria-label="Remove meal"
+                              className="p-2 rounded-lg bg-rose-950/40 hover:bg-rose-900/70 text-rose-300 border border-rose-700/40 cursor-pointer shrink-0"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
                       </div>
                       <textarea
                         rows={2}

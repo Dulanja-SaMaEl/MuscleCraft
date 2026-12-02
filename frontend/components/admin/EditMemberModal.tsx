@@ -184,13 +184,30 @@ export default function EditMemberModal({
         recordPayment,
         paymentMethod,
         customAmount: customAmount.trim() !== '' ? Number(customAmount) : null,
-        gender: gender === 'male' || gender === 'female' ? gender : null,
-        age: age.trim() !== '' ? Number(age) : null,
-        heightFt: heightFt.trim() !== '' ? Number(heightFt) : null,
-        heightIn: heightIn.trim() !== '' ? Number(heightIn) : heightFt.trim() !== '' ? 0 : null,
-        activityLevel: (activityLevel || null) as ActivityLevel | null,
-        workoutDaysPerWeek: workoutDaysPerWeek.trim() !== '' ? Number(workoutDaysPerWeek) : null,
-        monthlyWeightLossKg: monthlyWeightLossKg.trim() !== '' ? Number(monthlyWeightLossKg) : null,
+        ...((gender || '') !== (member.gender || '')
+          ? { gender: gender === 'male' || gender === 'female' ? gender : null }
+          : {}),
+        ...(age.trim() !== (member.age != null ? String(member.age) : '')
+          ? { age: age.trim() !== '' ? Number(age) : null }
+          : {}),
+        ...(heightFt.trim() !== (member.heightFt != null ? String(member.heightFt) : '') ||
+        heightIn.trim() !== (member.heightIn != null ? String(member.heightIn) : '')
+          ? {
+              heightFt: heightFt.trim() !== '' ? Number(heightFt) : null,
+              heightIn: heightIn.trim() !== '' ? Number(heightIn) : heightFt.trim() !== '' ? 0 : null,
+            }
+          : {}),
+        ...((activityLevel || '') !== (member.activityLevel || '')
+          ? { activityLevel: (activityLevel || null) as ActivityLevel | null }
+          : {}),
+        ...(workoutDaysPerWeek.trim() !==
+        (member.workoutDaysPerWeek != null ? String(member.workoutDaysPerWeek) : '')
+          ? { workoutDaysPerWeek: workoutDaysPerWeek.trim() !== '' ? Number(workoutDaysPerWeek) : null }
+          : {}),
+        ...(monthlyWeightLossKg.trim() !==
+        (member.monthlyWeightLossKg != null ? String(member.monthlyWeightLossKg) : '')
+          ? { monthlyWeightLossKg: monthlyWeightLossKg.trim() !== '' ? Number(monthlyWeightLossKg) : null }
+          : {}),
       });
       onClose();
     } catch (err: any) {

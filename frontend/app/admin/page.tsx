@@ -1211,7 +1211,7 @@ export default function AdminDashboard() {
           ═══════════════════════════════════════════════════════════════ */}
       <div className="md:w-72 lg:w-80 shrink-0 md:bg-[#09090d] md:border-r md:border-white/[0.08] md:self-stretch">
       <aside
-        className={`fixed md:sticky top-0 left-0 h-screen w-72 lg:w-full bg-[#09090d] border-r md:border-r-0 border-white/[0.08] flex flex-col z-50 md:z-30 transition-transform duration-300 md:translate-x-0 ${
+        className={`fixed md:sticky top-0 left-0 h-[100dvh] w-72 lg:w-full bg-[#09090d] border-r md:border-r-0 border-white/[0.08] flex flex-col z-50 md:z-30 transition-transform duration-300 md:translate-x-0 ${
           mobileSidebarOpen ? 'translate-x-0 shadow-2xl' : '-translate-x-full'
         }`}
       >
