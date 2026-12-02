@@ -48,12 +48,20 @@ CREATE TABLE IF NOT EXISTS public.profiles (
     assigned_instructor_id TEXT REFERENCES public.profiles(id) ON DELETE SET NULL,
     assigned_instructor_name TEXT,
     membership_expires_at TIMESTAMPTZ,
+    gender TEXT CHECK (gender IN ('male', 'female')),
+    age INTEGER CHECK (age >= 10 AND age <= 120),
+    height_ft INTEGER CHECK (height_ft >= 2 AND height_ft <= 8),
+    height_in NUMERIC(4,1) CHECK (height_in >= 0 AND height_in < 12),
+    activity_level TEXT CHECK (activity_level IN ('sedentary', 'light', 'moderate', 'very_active', 'extra_active')),
+    workout_days_per_week INTEGER CHECK (workout_days_per_week >= 0 AND workout_days_per_week <= 7),
+    monthly_weight_loss_kg NUMERIC(4,2) DEFAULT 0,
     joined_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     created_at TIMESTAMPTZ DEFAULT NOW() NOT NULL,
     updated_at TIMESTAMPTZ DEFAULT NOW() NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_profiles_email ON public.profiles(email);
+CREATE INDEX IF NOT EXISTS idx_profiles_phone ON public.profiles(phone);
 CREATE INDEX IF NOT EXISTS idx_profiles_role ON public.profiles(role);
 CREATE INDEX IF NOT EXISTS idx_profiles_assigned_instructor ON public.profiles(assigned_instructor_id);
 
@@ -112,6 +120,8 @@ CREATE TABLE IF NOT EXISTS public.body_measurements (
     hips_cm NUMERIC(5,1),
     arms_cm NUMERIC(5,1),
     thighs_cm NUMERIC(5,1),
+    neck_in NUMERIC(5,1),
+    bmi NUMERIC(4,1),
     notes TEXT,
     coach_feedback TEXT,
     feedback_at TIMESTAMPTZ,

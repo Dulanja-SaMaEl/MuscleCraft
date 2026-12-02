@@ -337,6 +337,8 @@ export default function InstructorWorkspace() {
                             <th className="py-2.5 px-3">Waist</th>
                             <th className="py-2.5 px-3">Chest</th>
                             <th className="py-2.5 px-3">Arms</th>
+                            <th className="py-2.5 px-3">Neck</th>
+                            <th className="py-2.5 px-3">BMI</th>
                             <th className="py-2.5 px-3">Coach Feedback Note</th>
                           </tr>
                         </thead>
@@ -350,6 +352,8 @@ export default function InstructorWorkspace() {
                               <td className="py-3 px-3 text-gray-300 font-mono">{m.waistCm ? `${m.waistCm} in` : '—'}</td>
                               <td className="py-3 px-3 text-gray-300 font-mono">{m.chestCm ? `${m.chestCm} in` : '—'}</td>
                               <td className="py-3 px-3 text-gray-300 font-mono">{m.armsCm ? `${m.armsCm} in` : '—'}</td>
+                              <td className="py-3 px-3 text-gray-300 font-mono">{m.neckIn ? `${m.neckIn} in` : '—'}</td>
+                              <td className="py-3 px-3 text-gray-300 font-mono">{m.bmi ? m.bmi : '—'}</td>
                               <td className="py-3 px-3">
                                 {m.coachFeedback ? (
                                   <span className="text-gray-300 italic">"{m.coachFeedback}"</span>

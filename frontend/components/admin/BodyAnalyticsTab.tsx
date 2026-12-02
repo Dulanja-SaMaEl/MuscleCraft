@@ -21,9 +21,19 @@ import {
   Calendar,
   Layers,
   ChevronDown,
+  Target,
+  HeartPulse,
+  Sliders,
 } from 'lucide-react';
-import { BodyMeasurement, User as UserType } from '@/lib/types';
+import { ActivityLevel, BodyMeasurement, Gender, User as UserType } from '@/lib/types';
 import { useAuth } from '@/lib/context/auth-context';
+import {
+  ACTIVITY_LEVEL_OPTIONS,
+  calculateBMI,
+  calculateCaloriePlan,
+  formatHeight,
+  suggestActivityLevelFromDays,
+} from '@/lib/utils/fitness-metrics';
 
 type EnrichedMeasurement = BodyMeasurement & {
   userName?: string;
@@ -37,6 +47,18 @@ interface BodyAnalyticsTabProps {
   members: UserType[];
   isLoading?: boolean;
   onSaveFeedback: (measurementId: string, feedback: string) => Promise<void>;
+  onUpdateMemberBiometrics?: (
+    memberId: string,
+    payload: {
+      gender?: Gender | null;
+      age?: number | null;
+      heightFt?: number | null;
+      heightIn?: number | null;
+      activityLevel?: ActivityLevel | null;
+      workoutDaysPerWeek?: number | null;
+      monthlyWeightLossKg?: number | null;
+    }
+  ) => Promise<void>;
 }
 
 export default function BodyAnalyticsTab({
@@ -44,6 +66,7 @@ export default function BodyAnalyticsTab({
   members,
   isLoading,
   onSaveFeedback,
+  onUpdateMemberBiometrics,
 }: BodyAnalyticsTabProps) {
   const { currentUser } = useAuth();
   const [measurements, setMeasurements] = useState<EnrichedMeasurement[]>(initialMeasurements);
@@ -56,13 +79,42 @@ export default function BodyAnalyticsTab({
     setMeasurements(initialMeasurements);
   }, [initialMeasurements]);
 
-  // All client members from the directory
+  // All client members from the directory + lookup map so cards always show real member names
   const allClientMembers = members.filter((m) => m.role === 'client');
+  const memberById = React.useMemo(() => {
+    const map = new Map<string, UserType>();
+    for (const m of members) {
+      map.set(m.id, m);
+    }
+    return map;
+  }, [members]);
+
+  const enrichedMeasurements = React.useMemo(() => {
+    return measurements.map((m) => {
+      const prof = memberById.get(m.userId);
+      const computedBmi =
+        m.bmi ?? calculateBMI(m.weightKg, prof?.heightFt, prof?.heightIn)?.bmi;
+      return {
+        ...m,
+        bmi: computedBmi,
+        userName: m.userName || prof?.name || 'Enrolled Member',
+        userTier: m.userTier || prof?.packageName || prof?.tier || 'Member',
+        userEmail: m.userEmail || prof?.email || '',
+        avatarUrl: m.avatarUrl || prof?.avatarUrl,
+      };
+    });
+  }, [measurements, memberById]);
 
   // Currently focused athlete for the trajectory progression chart
   const [activeAthleteId, setActiveAthleteId] = useState<string>(() => {
     return allClientMembers[0]?.id || initialMeasurements[0]?.userId || '';
   });
+
+  useEffect(() => {
+    if (!activeAthleteId && allClientMembers[0]?.id) {
+      setActiveAthleteId(allClientMembers[0].id);
+    }
+  }, [activeAthleteId, allClientMembers]);
 
   // Modal 1: Quick Coach Feedback Modal
   const [feedbackModalMeasurement, setFeedbackModalMeasurement] = useState<EnrichedMeasurement | null>(null);
@@ -79,6 +131,7 @@ export default function BodyAnalyticsTab({
     waistCm: '',
     chestCm: '',
     armsCm: '',
+    neckIn: '',
     notes: '',
     coachFeedback: '',
   });
@@ -91,10 +144,23 @@ export default function BodyAnalyticsTab({
     waistCm: '',
     chestCm: '',
     armsCm: '',
+    neckIn: '',
     notes: '',
     coachFeedback: '',
     date: '',
     weekNumber: 1,
+  });
+
+  // Modal 4: Edit Athlete Biometrics & Admin Monthly Weight Loss Target
+  const [bioModalOpen, setBioModalOpen] = useState(false);
+  const [bioForm, setBioForm] = useState({
+    gender: '' as '' | Gender,
+    age: '',
+    heightFt: '',
+    heightIn: '',
+    workoutDaysPerWeek: '',
+    activityLevel: '' as '' | ActivityLevel,
+    monthlyWeightLossKg: '',
   });
 
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -102,11 +168,11 @@ export default function BodyAnalyticsTab({
 
   // Clients with at least one submission
   const clientsWithSubmissions = allClientMembers.filter((m) =>
-    measurements.some((meas) => meas.userId === m.id)
+    enrichedMeasurements.some((meas) => meas.userId === m.id)
   );
 
   // Filtered submissions list
-  const filteredSubmissions = measurements.filter((m) => {
+  const filteredSubmissions = enrichedMeasurements.filter((m) => {
     const matchesClient = selectedClientFilter === 'all' || m.userId === selectedClientFilter;
     const matchesStatus =
       statusFilter === 'all'
@@ -118,21 +184,78 @@ export default function BodyAnalyticsTab({
     const matchesSearch =
       !searchQuery ||
       (m.userName && m.userName.toLowerCase().includes(searchQuery.toLowerCase())) ||
+      (m.userEmail && m.userEmail.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (m.notes && m.notes.toLowerCase().includes(searchQuery.toLowerCase())) ||
       (m.coachFeedback && m.coachFeedback.toLowerCase().includes(searchQuery.toLowerCase()));
 
     return matchesClient && matchesStatus && matchesSearch;
   });
 
-  const pendingCount = measurements.filter((m) => !m.coachFeedback).length;
-  const reviewedCount = measurements.filter((m) => !!m.coachFeedback).length;
+  const pendingCount = enrichedMeasurements.filter((m) => !m.coachFeedback).length;
+  const reviewedCount = enrichedMeasurements.filter((m) => !!m.coachFeedback).length;
 
   // Active athlete history for progression trajectory
-  const activeAthleteHistory = measurements
+  const activeAthleteHistory = enrichedMeasurements
     .filter((m) => m.userId === activeAthleteId)
     .sort((a, b) => a.weekNumber - b.weekNumber);
 
   const activeAthleteUser = members.find((m) => m.id === activeAthleteId);
+  const activeAthleteLatestWeight =
+    activeAthleteHistory.length > 0 ? activeAthleteHistory[activeAthleteHistory.length - 1].weightKg : null;
+  const activeAthletePlan = calculateCaloriePlan({
+    gender: activeAthleteUser?.gender,
+    age: activeAthleteUser?.age,
+    weightKg: activeAthleteLatestWeight,
+    heightFt: activeAthleteUser?.heightFt,
+    heightIn: activeAthleteUser?.heightIn,
+    activityLevel: activeAthleteUser?.activityLevel,
+    workoutDaysPerWeek: activeAthleteUser?.workoutDaysPerWeek,
+    monthlyWeightLossKg: activeAthleteUser?.monthlyWeightLossKg,
+  });
+
+  const handleOpenBioModal = () => {
+    if (!activeAthleteUser) return;
+    setBioForm({
+      gender: activeAthleteUser.gender || '',
+      age: activeAthleteUser.age !== undefined ? String(activeAthleteUser.age) : '',
+      heightFt: activeAthleteUser.heightFt !== undefined ? String(activeAthleteUser.heightFt) : '',
+      heightIn: activeAthleteUser.heightIn !== undefined ? String(activeAthleteUser.heightIn) : '',
+      workoutDaysPerWeek:
+        activeAthleteUser.workoutDaysPerWeek !== undefined
+          ? String(activeAthleteUser.workoutDaysPerWeek)
+          : '',
+      activityLevel: activeAthleteUser.activityLevel || '',
+      monthlyWeightLossKg:
+        activeAthleteUser.monthlyWeightLossKg !== undefined
+          ? String(activeAthleteUser.monthlyWeightLossKg)
+          : '',
+    });
+    setActionError(null);
+    setBioModalOpen(true);
+  };
+
+  const handleSaveBioModal = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeAthleteUser || !onUpdateMemberBiometrics) return;
+    setIsSubmitting(true);
+    setActionError(null);
+    try {
+      await onUpdateMemberBiometrics(activeAthleteUser.id, {
+        gender: bioForm.gender || null,
+        age: bioForm.age.trim() !== '' ? Number(bioForm.age) : null,
+        heightFt: bioForm.heightFt.trim() !== '' ? Number(bioForm.heightFt) : null,
+        heightIn: bioForm.heightIn.trim() !== '' ? Number(bioForm.heightIn) : bioForm.heightFt.trim() !== '' ? 0 : null,
+        workoutDaysPerWeek: bioForm.workoutDaysPerWeek !== '' ? Number(bioForm.workoutDaysPerWeek) : null,
+        activityLevel: bioForm.activityLevel || null,
+        monthlyWeightLossKg: bioForm.monthlyWeightLossKg.trim() !== '' ? Number(bioForm.monthlyWeightLossKg) : null,
+      });
+      setBioModalOpen(false);
+    } catch (err: any) {
+      setActionError(err.message || 'Failed to update athlete biometrics & goal.');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
 
   // Open Log Modal handler
   const handleOpenLogModal = (presetAthleteId?: string) => {
@@ -149,6 +272,7 @@ export default function BodyAnalyticsTab({
       waistCm: '',
       chestCm: '',
       armsCm: '',
+      neckIn: '',
       notes: '',
       coachFeedback: '',
     });
@@ -177,6 +301,7 @@ export default function BodyAnalyticsTab({
         waistCm: logForm.waistCm ? Number(logForm.waistCm) : undefined,
         chestCm: logForm.chestCm ? Number(logForm.chestCm) : undefined,
         armsCm: logForm.armsCm ? Number(logForm.armsCm) : undefined,
+        neckIn: logForm.neckIn ? Number(logForm.neckIn) : undefined,
         notes: logForm.notes || '',
         coachFeedback: logForm.coachFeedback || '',
       };
@@ -219,6 +344,7 @@ export default function BodyAnalyticsTab({
       waistCm: m.waistCm ? String(m.waistCm) : '',
       chestCm: m.chestCm ? String(m.chestCm) : '',
       armsCm: m.armsCm ? String(m.armsCm) : '',
+      neckIn: m.neckIn ? String(m.neckIn) : '',
       notes: m.notes || '',
       coachFeedback: m.coachFeedback || '',
       date: m.date || '',
@@ -243,6 +369,7 @@ export default function BodyAnalyticsTab({
         waistCm: editForm.waistCm ? Number(editForm.waistCm) : null,
         chestCm: editForm.chestCm ? Number(editForm.chestCm) : null,
         armsCm: editForm.armsCm ? Number(editForm.armsCm) : null,
+        neckIn: editForm.neckIn ? Number(editForm.neckIn) : null,
         notes: editForm.notes,
         coachFeedback: editForm.coachFeedback,
         date: editForm.date,
@@ -270,6 +397,7 @@ export default function BodyAnalyticsTab({
                 waistCm: editForm.waistCm ? Number(editForm.waistCm) : undefined,
                 chestCm: editForm.chestCm ? Number(editForm.chestCm) : undefined,
                 armsCm: editForm.armsCm ? Number(editForm.armsCm) : undefined,
+                neckIn: editForm.neckIn ? Number(editForm.neckIn) : undefined,
                 notes: editForm.notes,
                 coachFeedback: editForm.coachFeedback,
                 date: editForm.date,
@@ -528,8 +656,68 @@ export default function BodyAnalyticsTab({
               <Plus className="w-3.5 h-3.5 text-crimson-400" />
               <span>Record Check-In</span>
             </button>
+
+            {activeAthleteUser && onUpdateMemberBiometrics && (
+              <button
+                type="button"
+                onClick={handleOpenBioModal}
+                className="px-3.5 py-2 bg-amber-950/60 hover:bg-amber-900/70 border border-amber-500/40 rounded-xl text-xs font-bold text-amber-200 hover:text-white flex items-center gap-1.5 transition-colors cursor-pointer min-h-[40px]"
+              >
+                <Sliders className="w-3.5 h-3.5 text-amber-400" />
+                <span>Biometrics &amp; Monthly Goal</span>
+              </button>
+            )}
           </div>
         </div>
+
+        {/* Selected Athlete Biometrics, BMI & Admin Monthly Calorie Goal Strip */}
+        {activeAthleteUser && (
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 p-4 rounded-2xl bg-[#0e0e14] border border-white/[0.06]">
+            <div>
+              <span className="text-[10px] uppercase font-bold text-gray-500 block">Gender &amp; Age</span>
+              <span className="text-xs font-bold text-white mt-0.5 block capitalize">
+                {activeAthleteUser.gender || '—'} · {activeAthleteUser.age ? `${activeAthleteUser.age} yrs` : 'Age —'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-gray-500 block">Height</span>
+              <span className="text-xs font-mono font-bold text-white mt-0.5 block">
+                {formatHeight(activeAthleteUser.heightFt, activeAthleteUser.heightIn)}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-gray-500 block">BMI</span>
+              <span className={`text-xs font-mono font-bold mt-0.5 block ${activeAthletePlan.bmi?.textClass || 'text-gray-400'}`}>
+                {activeAthletePlan.bmi ? `${activeAthletePlan.bmi.bmi} (${activeAthletePlan.bmi.category})` : '—'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-gray-500 block">Activity &amp; Days</span>
+              <span className="text-xs font-semibold text-gray-200 mt-0.5 block">
+                {activeAthletePlan.activityOption?.shortLabel || '—'}
+                {activeAthleteUser.workoutDaysPerWeek !== undefined
+                  ? ` · ${activeAthleteUser.workoutDaysPerWeek}d/wk`
+                  : ''}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-amber-400/90 block">Monthly Loss Goal</span>
+              <span className="text-xs font-mono font-bold text-amber-300 mt-0.5 block">
+                {activeAthleteUser.monthlyWeightLossKg !== undefined && activeAthleteUser.monthlyWeightLossKg !== null
+                  ? `${activeAthleteUser.monthlyWeightLossKg} kg/mo`
+                  : 'Not set'}
+              </span>
+            </div>
+            <div>
+              <span className="text-[10px] uppercase font-bold text-emerald-400/90 block">Client Daily Target</span>
+              <span className="text-xs font-mono font-extrabold text-emerald-300 mt-0.5 block">
+                {activeAthletePlan.recommendedDailyCalories
+                  ? `${activeAthletePlan.recommendedDailyCalories.toLocaleString()} kcal/day`
+                  : 'Incomplete'}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Dynamic Trajectory Display or Empty State */}
         {activeAthleteHistory.length === 0 ? (
@@ -826,11 +1014,18 @@ export default function BodyAnalyticsTab({
                 </div>
 
                 {/* Body Metrics Grid */}
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 py-5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 py-5">
                   <div className="bg-[#15151c] p-3 rounded-xl border border-white/[0.04]">
                     <span className="text-[10px] uppercase font-bold text-gray-400 block">Weight</span>
                     <span className="text-lg font-extrabold text-white font-mono mt-0.5 block">
                       {entry.weightKg} kg
+                    </span>
+                  </div>
+
+                  <div className="bg-[#15151c] p-3 rounded-xl border border-white/[0.04]">
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">BMI</span>
+                    <span className="text-lg font-extrabold text-amber-300 font-mono mt-0.5 block">
+                      {entry.bmi ? entry.bmi : '—'}
                     </span>
                   </div>
 
@@ -863,9 +1058,9 @@ export default function BodyAnalyticsTab({
                   </div>
 
                   <div className="bg-[#15151c] p-3 rounded-xl border border-white/[0.04]">
-                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Thighs</span>
+                    <span className="text-[10px] uppercase font-bold text-gray-400 block">Neck</span>
                     <span className="text-lg font-extrabold text-white font-mono mt-0.5 block">
-                      {entry.thighsCm ? `${entry.thighsCm} cm` : '—'}
+                      {entry.neckIn ? `${entry.neckIn} in` : '—'}
                     </span>
                   </div>
                 </div>
@@ -1024,8 +1219,8 @@ export default function BodyAnalyticsTab({
                 </div>
               </div>
 
-              {/* Tape Measurements: Waist, Chest, Arms */}
-              <div className="grid grid-cols-3 gap-3">
+              {/* Tape Measurements: Waist, Chest, Arms, Neck */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-gray-300 block mb-1">
                     Waist (in)
@@ -1062,6 +1257,19 @@ export default function BodyAnalyticsTab({
                     placeholder="e.g. 15.0"
                     value={logForm.armsCm}
                     onChange={(e) => setLogForm({ ...logForm, armsCm: e.target.value })}
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">
+                    Neck (in)
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder="e.g. 15.5"
+                    value={logForm.neckIn}
+                    onChange={(e) => setLogForm({ ...logForm, neckIn: e.target.value })}
                     className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono"
                   />
                 </div>
@@ -1203,7 +1411,7 @@ export default function BodyAnalyticsTab({
                 </div>
               </div>
 
-              <div className="grid grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 <div>
                   <label className="text-[11px] font-bold text-gray-300 block mb-1">
                     Waist (in):
@@ -1240,6 +1448,19 @@ export default function BodyAnalyticsTab({
                     placeholder="e.g. 15.0"
                     value={editForm.armsCm}
                     onChange={(e) => setEditForm({ ...editForm, armsCm: e.target.value })}
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">
+                    Neck (in):
+                  </label>
+                  <input
+                    type="number"
+                    step="0.1"
+                    placeholder="e.g. 15.5"
+                    value={editForm.neckIn}
+                    onChange={(e) => setEditForm({ ...editForm, neckIn: e.target.value })}
                     className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono"
                   />
                 </div>
@@ -1380,6 +1601,221 @@ export default function BodyAnalyticsTab({
                 <span>{isSubmitting ? 'Delivering...' : 'Send Coach Feedback'}</span>
               </button>
             </div>
+          </div>
+        </div>
+      )}
+      {/* ───────────────────────────────────────────────────────────
+          8. MODAL: EDIT ATHLETE BIOMETRICS & MONTHLY WEIGHT LOSS GOAL
+          ─────────────────────────────────────────────────────────── */}
+      {bioModalOpen && activeAthleteUser && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setBioModalOpen(false);
+          }}
+          className="fixed inset-0 bg-black/85 backdrop-blur-md z-50 flex items-center justify-center p-3 sm:p-6 overflow-hidden"
+        >
+          <div className="bg-[#111116] border border-amber-500/40 rounded-3xl max-w-xl w-full shadow-2xl relative flex flex-col max-h-[92vh] overflow-hidden">
+            <div className="px-6 py-5 border-b border-white/[0.08] flex items-center justify-between flex-shrink-0 bg-[#14141d]">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-950/70 border border-amber-500/40 flex items-center justify-center text-amber-400">
+                  <Target className="w-5 h-5" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-bold text-white">
+                    Biometrics &amp; Monthly Calorie Target
+                  </h3>
+                  <p className="text-xs text-gray-400">
+                    {activeAthleteUser.name} ({activeAthleteUser.email})
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBioModalOpen(false)}
+                className="text-gray-400 hover:text-white p-2 rounded-xl bg-white/5 hover:bg-white/10 transition-colors cursor-pointer"
+                aria-label="Close modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBioModal} className="p-6 overflow-y-auto flex-1 min-h-0 space-y-4">
+              {actionError && (
+                <div className="p-3 bg-rose-950/60 border border-rose-800 text-rose-300 text-xs rounded-xl">
+                  {actionError}
+                </div>
+              )}
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Gender</label>
+                  <select
+                    value={bioForm.gender}
+                    onChange={(e) => setBioForm({ ...bioForm, gender: e.target.value as any })}
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white min-h-[40px]"
+                  >
+                    <option value="">Not set</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Age</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={120}
+                    value={bioForm.age}
+                    onChange={(e) => setBioForm({ ...bioForm, age: e.target.value })}
+                    placeholder="e.g. 28"
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono min-h-[40px]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Height (Ft)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={8}
+                    value={bioForm.heightFt}
+                    onChange={(e) => setBioForm({ ...bioForm, heightFt: e.target.value })}
+                    placeholder="5"
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono min-h-[40px]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Height (In)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={11.9}
+                    step={0.5}
+                    value={bioForm.heightIn}
+                    onChange={(e) => setBioForm({ ...bioForm, heightIn: e.target.value })}
+                    placeholder="9"
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white font-mono min-h-[40px]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Workout Days / Week</label>
+                  <select
+                    value={bioForm.workoutDaysPerWeek}
+                    onChange={(e) => {
+                      const v = e.target.value;
+                      setBioForm({
+                        ...bioForm,
+                        workoutDaysPerWeek: v,
+                        activityLevel:
+                          v !== '' && !bioForm.activityLevel
+                            ? suggestActivityLevelFromDays(Number(v))
+                            : bioForm.activityLevel,
+                      });
+                    }}
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white min-h-[40px]"
+                  >
+                    <option value="">Not set</option>
+                    {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
+                      <option key={d} value={String(d)}>
+                        {d} {d === 1 ? 'day' : 'days'} / week
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Activity Level</label>
+                  <select
+                    value={bioForm.activityLevel}
+                    onChange={(e) => setBioForm({ ...bioForm, activityLevel: e.target.value as any })}
+                    className="w-full bg-[#161622] border border-white/10 rounded-xl px-3 py-2 text-xs text-white min-h-[40px]"
+                  >
+                    <option value="">Auto / Not set</option>
+                    {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.shortLabel} ({opt.suggestedDays})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-amber-950/25 border border-amber-500/35 space-y-2">
+                <label className="text-xs font-bold text-amber-300 block">
+                  Monthly Weight Loss Target — Admin Controlled (kg / month)
+                </label>
+                <input
+                  type="number"
+                  step={0.5}
+                  min={-10}
+                  max={15}
+                  value={bioForm.monthlyWeightLossKg}
+                  onChange={(e) => setBioForm({ ...bioForm, monthlyWeightLossKg: e.target.value })}
+                  placeholder="e.g. 2.0 (enter 0 for maintenance, negative for lean bulk)"
+                  className="w-full bg-[#111116] border border-amber-500/40 rounded-xl px-3.5 py-2.5 text-sm text-white font-mono"
+                />
+                {(() => {
+                  const preview = calculateCaloriePlan({
+                    gender: bioForm.gender || null,
+                    age: bioForm.age ? Number(bioForm.age) : null,
+                    weightKg: activeAthleteLatestWeight,
+                    heightFt: bioForm.heightFt ? Number(bioForm.heightFt) : null,
+                    heightIn: bioForm.heightIn ? Number(bioForm.heightIn) : 0,
+                    activityLevel: bioForm.activityLevel || null,
+                    workoutDaysPerWeek: bioForm.workoutDaysPerWeek ? Number(bioForm.workoutDaysPerWeek) : null,
+                    monthlyWeightLossKg: bioForm.monthlyWeightLossKg ? Number(bioForm.monthlyWeightLossKg) : 0,
+                  });
+                  if (!preview.recommendedDailyCalories) {
+                    return (
+                      <p className="text-[11px] text-gray-400">
+                        Needs: {preview.missingFields.join(', ')} to preview client&apos;s daily calories.
+                      </p>
+                    );
+                  }
+                  return (
+                    <div className="grid grid-cols-3 gap-2 pt-2 text-[11px]">
+                      <div className="p-2 rounded-lg bg-black/40 border border-white/[0.06]">
+                        <span className="text-gray-400 block">Maintenance</span>
+                        <span className="font-mono font-bold text-white">{preview.tdee?.toLocaleString()} kcal</span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-black/40 border border-white/[0.06]">
+                        <span className="text-gray-400 block">Daily Deficit</span>
+                        <span className="font-mono font-bold text-crimson-300">
+                          {preview.dailyDeficit > 0 ? `-${preview.dailyDeficit}` : `+${Math.abs(preview.dailyDeficit)}`} kcal
+                        </span>
+                      </div>
+                      <div className="p-2 rounded-lg bg-emerald-950/50 border border-emerald-500/35">
+                        <span className="text-emerald-300/80 block">Client Daily Goal</span>
+                        <span className="font-mono font-extrabold text-emerald-300">
+                          {preview.recommendedDailyCalories.toLocaleString()} kcal
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+
+              <div className="px-6 py-4 border-t border-white/[0.08] flex items-center justify-end gap-3 -mx-6 -mb-6 bg-[#0c0c11]">
+                <button
+                  type="button"
+                  onClick={() => setBioModalOpen(false)}
+                  className="px-4 py-2.5 rounded-xl border border-white/10 text-gray-300 hover:text-white text-xs font-bold min-h-[44px] cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="px-6 py-2.5 bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-black text-xs font-extrabold rounded-xl transition-all shadow-lg min-h-[44px] flex items-center gap-2 cursor-pointer"
+                >
+                  <HeartPulse className="w-4 h-4" />
+                  <span>{isSubmitting ? 'Saving...' : 'Save Biometrics & Goal'}</span>
+                </button>
+              </div>
+            </form>
           </div>
         </div>
       )}

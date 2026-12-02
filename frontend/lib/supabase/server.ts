@@ -1,6 +1,7 @@
 import { createClient } from '@supabase/supabase-js';
 import { db } from '@/lib/db/mock-db';
-import { User } from '@/lib/types';
+import { ActivityLevel, Gender, User } from '@/lib/types';
+import { normalizePhoneKey, phonesMatch } from '@/lib/utils/fitness-metrics';
 
 // Robust normalization for environment variables in hosted environments (Vercel, Railway, Node, etc.)
 function cleanEnv(val: string | undefined): string {
@@ -289,6 +290,248 @@ export async function pingSupabase(): Promise<{
   }
 }
 
+export interface BiometricPatch {
+  gender?: Gender | null;
+  age?: number | null;
+  heightFt?: number | null;
+  heightIn?: number | null;
+  activityLevel?: ActivityLevel | null;
+  workoutDaysPerWeek?: number | null;
+  monthlyWeightLossKg?: number | null;
+}
+
+const VALID_GENDERS = new Set<Gender>(['male', 'female']);
+const VALID_ACTIVITIES = new Set<ActivityLevel>([
+  'sedentary',
+  'light',
+  'moderate',
+  'very_active',
+  'extra_active',
+]);
+
+export function extractBiometrics(profileRow: any, authMeta?: any): {
+  gender?: Gender;
+  age?: number;
+  heightFt?: number;
+  heightIn?: number;
+  activityLevel?: ActivityLevel;
+  workoutDaysPerWeek?: number;
+  monthlyWeightLossKg?: number;
+} {
+  const rawGender = profileRow?.gender ?? authMeta?.gender;
+  const rawAge = profileRow?.age ?? authMeta?.age;
+  const rawHeightFt = profileRow?.height_ft ?? authMeta?.heightFt ?? authMeta?.height_ft;
+  const rawHeightIn = profileRow?.height_in ?? authMeta?.heightIn ?? authMeta?.height_in;
+  const rawActivity = profileRow?.activity_level ?? authMeta?.activityLevel ?? authMeta?.activity_level;
+  const rawWorkoutDays =
+    profileRow?.workout_days_per_week ?? authMeta?.workoutDaysPerWeek ?? authMeta?.workout_days_per_week;
+  const rawMonthlyLoss =
+    profileRow?.monthly_weight_loss_kg ?? authMeta?.monthlyWeightLossKg ?? authMeta?.monthly_weight_loss_kg;
+
+  return {
+    gender: VALID_GENDERS.has(rawGender) ? rawGender : undefined,
+    age:
+      rawAge !== null && rawAge !== undefined && rawAge !== '' && !Number.isNaN(Number(rawAge))
+        ? Number(rawAge)
+        : undefined,
+    heightFt:
+      rawHeightFt !== null && rawHeightFt !== undefined && rawHeightFt !== '' && !Number.isNaN(Number(rawHeightFt))
+        ? Number(rawHeightFt)
+        : undefined,
+    heightIn:
+      rawHeightIn !== null && rawHeightIn !== undefined && rawHeightIn !== '' && !Number.isNaN(Number(rawHeightIn))
+        ? Number(rawHeightIn)
+        : undefined,
+    activityLevel: VALID_ACTIVITIES.has(rawActivity) ? rawActivity : undefined,
+    workoutDaysPerWeek:
+      rawWorkoutDays !== null &&
+      rawWorkoutDays !== undefined &&
+      rawWorkoutDays !== '' &&
+      !Number.isNaN(Number(rawWorkoutDays))
+        ? Number(rawWorkoutDays)
+        : undefined,
+    monthlyWeightLossKg:
+      rawMonthlyLoss !== null &&
+      rawMonthlyLoss !== undefined &&
+      rawMonthlyLoss !== '' &&
+      !Number.isNaN(Number(rawMonthlyLoss))
+        ? Number(rawMonthlyLoss)
+        : undefined,
+  };
+}
+
+export async function getAllAuthUsersMetadataMap(): Promise<Map<string, any>> {
+  const map = new Map<string, any>();
+  if (!supabaseServer) return map;
+  try {
+    let page = 1;
+    const perPage = 200;
+    while (page <= 10) {
+      const { data, error } = await supabaseServer.auth.admin.listUsers({ page, perPage });
+      if (error || !data?.users?.length) break;
+      for (const u of data.users) {
+        if (u.id) map.set(String(u.id), u.user_metadata || {});
+        if (u.email) map.set(u.email.toLowerCase().trim(), u.user_metadata || {});
+      }
+      if (data.users.length < perPage) break;
+      page += 1;
+    }
+  } catch {
+    // Graceful fallback if auth admin API is unavailable
+  }
+  return map;
+}
+
+export async function getAuthUserMetadata(userId: string, email?: string | null): Promise<any> {
+  if (!supabaseServer) return null;
+  try {
+    if (userId && userId.includes('-')) {
+      const { data, error } = await supabaseServer.auth.admin.getUserById(userId);
+      if (!error && data?.user) {
+        return data.user.user_metadata || {};
+      }
+    }
+    if (email) {
+      const found = await findAuthUserByEmail(email);
+      if (found) return found.user_metadata || {};
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
+/**
+ * Safely persists biometric & calorie-planning fields to BOTH:
+ * 1) `public.profiles` native SQL columns (when present in DB schema), and
+ * 2) Supabase Auth `user_metadata` (zero-breakage live cloud persistence even before SQL migration runs).
+ */
+export async function persistUserBiometrics(
+  userId: string,
+  email: string | undefined | null,
+  patch: BiometricPatch
+): Promise<void> {
+  const definedEntries = Object.entries(patch).filter(([, v]) => v !== undefined);
+  if (definedEntries.length === 0) return;
+
+  // Update local mock cache if present
+  const localMatch = db.users.find(
+    (u) => u.id === userId || (email && u.email.toLowerCase() === email.toLowerCase())
+  );
+  if (localMatch) {
+    if (patch.gender !== undefined) localMatch.gender = patch.gender || undefined;
+    if (patch.age !== undefined) localMatch.age = patch.age ?? undefined;
+    if (patch.heightFt !== undefined) localMatch.heightFt = patch.heightFt ?? undefined;
+    if (patch.heightIn !== undefined) localMatch.heightIn = patch.heightIn ?? undefined;
+    if (patch.activityLevel !== undefined) localMatch.activityLevel = patch.activityLevel || undefined;
+    if (patch.workoutDaysPerWeek !== undefined) localMatch.workoutDaysPerWeek = patch.workoutDaysPerWeek ?? undefined;
+    if (patch.monthlyWeightLossKg !== undefined) localMatch.monthlyWeightLossKg = patch.monthlyWeightLossKg ?? undefined;
+  }
+
+  if (!isServerSupabaseConfigured || !supabaseServer) return;
+
+  // 1. Persist to Supabase Auth user_metadata so biometrics survive immediately even before SQL columns exist
+  try {
+    let authUserId: string | null = null;
+    let existingMeta: Record<string, any> = {};
+
+    if (userId && userId.includes('-')) {
+      const { data } = await supabaseServer.auth.admin.getUserById(userId);
+      if (data?.user) {
+        authUserId = data.user.id;
+        existingMeta = { ...(data.user.user_metadata || {}) };
+      }
+    }
+    if (!authUserId && email) {
+      const found = await findAuthUserByEmail(email);
+      if (found) {
+        authUserId = found.id;
+        existingMeta = { ...(found.user_metadata || {}) };
+      }
+    }
+
+    if (authUserId) {
+      const nextMeta: Record<string, any> = { ...existingMeta };
+      if (patch.gender !== undefined) nextMeta.gender = patch.gender;
+      if (patch.age !== undefined) nextMeta.age = patch.age;
+      if (patch.heightFt !== undefined) nextMeta.heightFt = patch.heightFt;
+      if (patch.heightIn !== undefined) nextMeta.heightIn = patch.heightIn;
+      if (patch.activityLevel !== undefined) nextMeta.activityLevel = patch.activityLevel;
+      if (patch.workoutDaysPerWeek !== undefined) nextMeta.workoutDaysPerWeek = patch.workoutDaysPerWeek;
+      if (patch.monthlyWeightLossKg !== undefined) nextMeta.monthlyWeightLossKg = patch.monthlyWeightLossKg;
+
+      await supabaseServer.auth.admin.updateUserById(authUserId, {
+        user_metadata: nextMeta,
+      });
+    }
+  } catch (metaErr) {
+    console.warn('Supabase auth metadata biometrics sync note:', metaErr);
+  }
+
+  // 2. Persist to native `public.profiles` SQL columns if migration has been applied
+  try {
+    const sqlUpdate: Record<string, any> = { updated_at: new Date().toISOString() };
+    if (patch.gender !== undefined) sqlUpdate.gender = patch.gender;
+    if (patch.age !== undefined) sqlUpdate.age = patch.age;
+    if (patch.heightFt !== undefined) sqlUpdate.height_ft = patch.heightFt;
+    if (patch.heightIn !== undefined) sqlUpdate.height_in = patch.heightIn;
+    if (patch.activityLevel !== undefined) sqlUpdate.activity_level = patch.activityLevel;
+    if (patch.workoutDaysPerWeek !== undefined) sqlUpdate.workout_days_per_week = patch.workoutDaysPerWeek;
+    if (patch.monthlyWeightLossKg !== undefined) sqlUpdate.monthly_weight_loss_kg = patch.monthlyWeightLossKg;
+
+    const { error } = await supabaseServer
+      .from('profiles')
+      .update(sqlUpdate)
+      .eq('id', userId);
+
+    if (error && !String(error.message || '').toLowerCase().includes('column') && error.code !== 'PGRST204') {
+      console.warn('Supabase profiles biometrics update warning:', error.message);
+    }
+  } catch {
+    // Graceful no-op when SQL columns have not been added yet
+  }
+}
+
+/**
+ * Look up a user profile by mobile phone number (normalizing Sri Lankan +94 / 07x formats).
+ */
+export async function findProfileByPhone(phoneInput: string): Promise<{
+  profile: { id: string; email: string; name: string; phone?: string } | null;
+  ambiguousCount: number;
+}> {
+  const key = normalizePhoneKey(phoneInput);
+  if (!key) return { profile: null, ambiguousCount: 0 };
+
+  if (isServerSupabaseConfigured && supabaseServer) {
+    try {
+      const { data, error } = await supabaseServer
+        .from('profiles')
+        .select('id, email, name, phone')
+        .not('phone', 'is', null);
+
+      if (!error && data) {
+        const matches = data.filter((p: any) => phonesMatch(p.phone, phoneInput));
+        if (matches.length === 1) {
+          return { profile: matches[0], ambiguousCount: 1 };
+        }
+        if (matches.length > 1) {
+          return { profile: null, ambiguousCount: matches.length };
+        }
+        return { profile: null, ambiguousCount: 0 };
+      }
+    } catch (err) {
+      console.warn('Supabase phone lookup error:', err);
+    }
+  }
+
+  const localMatches = db.users.filter((u) => phonesMatch(u.phone, phoneInput));
+  if (localMatches.length === 1) {
+    const u = localMatches[0];
+    return { profile: { id: u.id, email: u.email, name: u.name, phone: u.phone }, ambiguousCount: 1 };
+  }
+  return { profile: null, ambiguousCount: localMatches.length };
+}
+
 /**
  * Fetch a user profile by ID or email from Supabase, falling back to mock DB.
  */
@@ -310,6 +553,17 @@ export async function getSessionUser(userIdOrEmail?: string | null): Promise<Use
 
       const { data, error } = await query.limit(1).maybeSingle();
       if (!error && data) {
+        // Merge native columns with Supabase Auth user_metadata (ensures seamless biometrics before & after SQL migration)
+        const needsAuthMeta =
+          !('gender' in data) ||
+          (data.gender == null &&
+            data.age == null &&
+            data.height_ft == null &&
+            data.activity_level == null &&
+            data.monthly_weight_loss_kg == null);
+        const authMeta = needsAuthMeta ? await getAuthUserMetadata(String(data.id), data.email) : null;
+        const bio = extractBiometrics(data, authMeta);
+
         return {
           id: String(data.id),
           email: data.email,
@@ -326,6 +580,7 @@ export async function getSessionUser(userIdOrEmail?: string | null): Promise<Use
           membershipExpiresAt: data.membership_expires_at,
           joinedAt: data.joined_at,
           phone: data.phone,
+          ...bio,
         };
       }
     } catch (err) {

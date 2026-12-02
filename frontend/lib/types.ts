@@ -221,6 +221,9 @@ export const GYM_PACKAGES: GymPackage[] = [
 
 export type UserStatus = 'active' | 'pending' | 'suspended' | 'banned' | 'expired';
 
+export type Gender = 'male' | 'female';
+export type ActivityLevel = 'sedentary' | 'light' | 'moderate' | 'very_active' | 'extra_active';
+
 export interface User {
   id: string;
   email: string;
@@ -237,6 +240,13 @@ export interface User {
   assignedInstructorName?: string;
   membershipExpiresAt?: string;
   joinedAt: string;
+  gender?: Gender;
+  age?: number;
+  heightFt?: number;
+  heightIn?: number;
+  activityLevel?: ActivityLevel;
+  workoutDaysPerWeek?: number;
+  monthlyWeightLossKg?: number;
 }
 
 export type PaymentStatus = 'pending' | 'approved' | 'rejected';
@@ -279,8 +289,14 @@ export interface BodyMeasurement {
   hipsCm?: number;
   armsCm?: number;
   thighsCm?: number;
+  neckIn?: number;
+  bmi?: number;
   notes?: string;
   coachFeedback?: string;
+  userName?: string;
+  userTier?: string;
+  userEmail?: string;
+  avatarUrl?: string;
 }
 
 export interface MealItem {

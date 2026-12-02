@@ -13,12 +13,18 @@ import {
   ChevronDown,
   KeyRound,
 } from 'lucide-react';
-import { User, UserRole, UserStatus } from '@/lib/types';
+import { ActivityLevel, Gender, User, UserRole, UserStatus } from '@/lib/types';
+import {
+  ACTIVITY_LEVEL_OPTIONS,
+  calculateCaloriePlan,
+  suggestActivityLevelFromDays,
+} from '@/lib/utils/fitness-metrics';
 
 interface EditMemberModalProps {
   member: User;
   coaches: User[];
   currentUserId?: string;
+  latestWeightKg?: number | null;
   onClose: () => void;
   onSave: (payload: {
     memberId: string;
@@ -35,6 +41,13 @@ interface EditMemberModalProps {
     recordPayment?: boolean;
     paymentMethod?: string;
     customAmount?: number | null;
+    gender?: Gender | null;
+    age?: number | null;
+    heightFt?: number | null;
+    heightIn?: number | null;
+    activityLevel?: ActivityLevel | null;
+    workoutDaysPerWeek?: number | null;
+    monthlyWeightLossKg?: number | null;
   }) => Promise<void>;
 }
 
@@ -73,6 +86,7 @@ export default function EditMemberModal({
   member,
   coaches,
   currentUserId,
+  latestWeightKg,
   onClose,
   onSave,
 }: EditMemberModalProps) {
@@ -86,6 +100,25 @@ export default function EditMemberModal({
   const [tier, setTier] = useState<string>(member.tier || 'none');
   const [expiryDate, setExpiryDate] = useState<string>(toDateInputValue(member.membershipExpiresAt));
   const [instructorId, setInstructorId] = useState<string>(member.assignedInstructorId || '');
+  const [gender, setGender] = useState<string>(member.gender || '');
+  const [age, setAge] = useState<string>(member.age !== undefined && member.age !== null ? String(member.age) : '');
+  const [heightFt, setHeightFt] = useState<string>(
+    member.heightFt !== undefined && member.heightFt !== null ? String(member.heightFt) : ''
+  );
+  const [heightIn, setHeightIn] = useState<string>(
+    member.heightIn !== undefined && member.heightIn !== null ? String(member.heightIn) : ''
+  );
+  const [activityLevel, setActivityLevel] = useState<string>(member.activityLevel || '');
+  const [workoutDaysPerWeek, setWorkoutDaysPerWeek] = useState<string>(
+    member.workoutDaysPerWeek !== undefined && member.workoutDaysPerWeek !== null
+      ? String(member.workoutDaysPerWeek)
+      : ''
+  );
+  const [monthlyWeightLossKg, setMonthlyWeightLossKg] = useState<string>(
+    member.monthlyWeightLossKg !== undefined && member.monthlyWeightLossKg !== null
+      ? String(member.monthlyWeightLossKg)
+      : ''
+  );
   const [newPassword, setNewPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [recordPayment, setRecordPayment] = useState(false);
@@ -93,6 +126,17 @@ export default function EditMemberModal({
   const [customAmount, setCustomAmount] = useState('');
   const [isSaving, setIsSaving] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const liveCaloriePreview = calculateCaloriePlan({
+    gender: gender === 'male' || gender === 'female' ? gender : null,
+    age: age !== '' ? Number(age) : null,
+    weightKg: latestWeightKg ?? null,
+    heightFt: heightFt !== '' ? Number(heightFt) : null,
+    heightIn: heightIn !== '' ? Number(heightIn) : 0,
+    activityLevel: (activityLevel || null) as ActivityLevel | null,
+    workoutDaysPerWeek: workoutDaysPerWeek !== '' ? Number(workoutDaysPerWeek) : null,
+    monthlyWeightLossKg: monthlyWeightLossKg !== '' ? Number(monthlyWeightLossKg) : 0,
+  });
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -140,6 +184,13 @@ export default function EditMemberModal({
         recordPayment,
         paymentMethod,
         customAmount: customAmount.trim() !== '' ? Number(customAmount) : null,
+        gender: gender === 'male' || gender === 'female' ? gender : null,
+        age: age.trim() !== '' ? Number(age) : null,
+        heightFt: heightFt.trim() !== '' ? Number(heightFt) : null,
+        heightIn: heightIn.trim() !== '' ? Number(heightIn) : heightFt.trim() !== '' ? 0 : null,
+        activityLevel: (activityLevel || null) as ActivityLevel | null,
+        workoutDaysPerWeek: workoutDaysPerWeek.trim() !== '' ? Number(workoutDaysPerWeek) : null,
+        monthlyWeightLossKg: monthlyWeightLossKg.trim() !== '' ? Number(monthlyWeightLossKg) : null,
       });
       onClose();
     } catch (err: any) {
@@ -412,6 +463,175 @@ export default function EditMemberModal({
               </p>
             </div>
           </div>
+
+          {/* Row 4.2: Athlete Biometrics, Activity & Admin Monthly Weight Loss Target */}
+          {role === 'client' && (
+            <div className="p-4 rounded-2xl bg-[#161622]/90 border border-crimson-700/35 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.06] pb-2.5">
+                <div>
+                  <span className="text-xs font-bold text-white block">
+                    Athlete Biometrics &amp; Daily Calorie Target
+                  </span>
+                  <span className="text-[11px] text-gray-400">
+                    Adjust gender, age, height, activity, and Coach&apos;s monthly weight loss target (kg/mo).
+                  </span>
+                </div>
+                {liveCaloriePreview.recommendedDailyCalories ? (
+                  <span className="text-[11px] font-mono font-bold px-2.5 py-1 rounded-lg bg-amber-950/70 border border-amber-500/40 text-amber-300">
+                    Target: {liveCaloriePreview.recommendedDailyCalories.toLocaleString()} kcal/day
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Gender</label>
+                  <select
+                    value={gender}
+                    onChange={(e) => setGender(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  >
+                    <option value="">Not set</option>
+                    <option value="male">Male</option>
+                    <option value="female">Female</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Age (Years)</label>
+                  <input
+                    type="number"
+                    min={10}
+                    max={120}
+                    value={age}
+                    onChange={(e) => setAge(e.target.value)}
+                    placeholder="e.g. 28"
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Height (Ft)</label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={8}
+                    step={1}
+                    value={heightFt}
+                    onChange={(e) => setHeightFt(e.target.value)}
+                    placeholder="e.g. 5"
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Height (In)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={11.9}
+                    step={0.5}
+                    value={heightIn}
+                    onChange={(e) => setHeightIn(e.target.value)}
+                    placeholder="e.g. 9"
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Workout Days / Week</label>
+                  <select
+                    value={workoutDaysPerWeek}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setWorkoutDaysPerWeek(val);
+                      if (val !== '' && !activityLevel) {
+                        setActivityLevel(suggestActivityLevelFromDays(Number(val)));
+                      }
+                    }}
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  >
+                    <option value="">Not set</option>
+                    {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
+                      <option key={d} value={String(d)}>
+                        {d} {d === 1 ? 'day' : 'days'} / week
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-gray-300 block mb-1">Activity Level</label>
+                  <select
+                    value={activityLevel}
+                    onChange={(e) => setActivityLevel(e.target.value)}
+                    className="w-full px-3 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white focus:border-crimson-500 focus:outline-none min-h-[40px]"
+                  >
+                    <option value="">Auto / Not set</option>
+                    {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.shortLabel} ({opt.suggestedDays})
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="text-[11px] font-bold text-amber-300 block mb-1">
+                    Monthly Weight Loss Goal (kg/mo)
+                  </label>
+                  <input
+                    type="number"
+                    step={0.5}
+                    min={-10}
+                    max={15}
+                    value={monthlyWeightLossKg}
+                    onChange={(e) => setMonthlyWeightLossKg(e.target.value)}
+                    placeholder="e.g. 2.0 (Admin)"
+                    className="w-full px-3 py-2 bg-[#111116] border border-amber-500/40 rounded-xl text-xs text-white font-mono focus:border-amber-400 focus:outline-none min-h-[40px]"
+                  />
+                </div>
+              </div>
+
+              {liveCaloriePreview.recommendedDailyCalories ? (
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1 text-[11px]">
+                  <div className="p-2 rounded-lg bg-black/30 border border-white/[0.06]">
+                    <span className="text-gray-500 block">BMI</span>
+                    <span className={`font-mono font-bold ${liveCaloriePreview.bmi?.textClass || 'text-white'}`}>
+                      {liveCaloriePreview.bmi ? `${liveCaloriePreview.bmi.bmi} (${liveCaloriePreview.bmi.category})` : '—'}
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-black/30 border border-white/[0.06]">
+                    <span className="text-gray-500 block">Maintenance (TDEE)</span>
+                    <span className="font-mono font-bold text-white">
+                      {liveCaloriePreview.tdee?.toLocaleString()} kcal
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-black/30 border border-white/[0.06]">
+                    <span className="text-gray-500 block">Daily Deficit</span>
+                    <span className="font-mono font-bold text-crimson-300">
+                      {liveCaloriePreview.dailyDeficit > 0
+                        ? `-${liveCaloriePreview.dailyDeficit} kcal`
+                        : liveCaloriePreview.dailyDeficit < 0
+                        ? `+${Math.abs(liveCaloriePreview.dailyDeficit)} kcal`
+                        : '0 kcal'}
+                    </span>
+                  </div>
+                  <div className="p-2 rounded-lg bg-amber-950/30 border border-amber-500/30">
+                    <span className="text-amber-300/80 block">Client Daily Target</span>
+                    <span className="font-mono font-extrabold text-amber-300">
+                      {liveCaloriePreview.recommendedDailyCalories.toLocaleString()} kcal
+                    </span>
+                  </div>
+                </div>
+              ) : (
+                <p className="text-[11px] text-gray-500">
+                  {latestWeightKg
+                    ? `Missing for calorie preview: ${liveCaloriePreview.missingFields.join(', ')}.`
+                    : 'Daily calorie target computes automatically once the athlete logs their weight, age, gender, height & activity level.'}
+                </p>
+              )}
+            </div>
+          )}
 
           {/* Row 4.5: Direct Revenue / Profit Recording (No Receipt Needed) */}
           {role === 'client' && tier !== 'none' && (

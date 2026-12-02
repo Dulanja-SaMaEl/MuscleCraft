@@ -1,19 +1,33 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User } from '../types';
+import { ActivityLevel, Gender, User } from '../types';
 
 interface AuthContextType {
   currentUser: User | null;
   loading: boolean;
   switchPersona: (personaId: string) => Promise<void>;
-  login: (email: string, password?: string) => Promise<{ success: boolean; user?: User; error?: string }>;
+  login: (identifier: string, password?: string) => Promise<{ success: boolean; user?: User; error?: string }>;
   register: (data: {
     name: string;
     email: string;
     password: string;
     phone?: string;
     tier?: string;
+    gender?: Gender;
+    age?: number;
+    heightFt?: number;
+    heightIn?: number;
+    activityLevel?: ActivityLevel;
+    workoutDaysPerWeek?: number;
+  }) => Promise<{ success: boolean; user?: User; error?: string }>;
+  updateBiometrics: (data: {
+    gender?: Gender | null;
+    age?: number | null;
+    heightFt?: number | null;
+    heightIn?: number | null;
+    activityLevel?: ActivityLevel | null;
+    workoutDaysPerWeek?: number | null;
   }) => Promise<{ success: boolean; user?: User; error?: string }>;
   logout: () => void;
   availablePersonas: { id: string; name: string; role: string; email: string; tier: string }[];
@@ -56,14 +70,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const login = async (
-    email: string,
+    identifier: string,
     password?: string
   ): Promise<{ success: boolean; user?: User; error?: string }> => {
     try {
       const res = await fetch('/api/auth/session', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: identifier, identifier, password }),
       });
       const data = await res.json();
       if (res.ok && data.user) {
@@ -73,7 +87,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         return { success: true, user: data.user };
       }
-      return { success: false, error: data.error || 'Invalid email or password' };
+      return { success: false, error: data.error || 'Invalid credentials' };
     } catch (err: any) {
       console.error('Login error:', err);
       return { success: false, error: err.message || 'Connection error during sign in' };
@@ -86,6 +100,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     password: string;
     phone?: string;
     tier?: string;
+    gender?: Gender;
+    age?: number;
+    heightFt?: number;
+    heightIn?: number;
+    activityLevel?: ActivityLevel;
+    workoutDaysPerWeek?: number;
   }): Promise<{ success: boolean; user?: User; error?: string }> => {
     try {
       const res = await fetch('/api/auth/register', {
@@ -105,6 +125,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err: any) {
       console.error('Registration error:', err);
       return { success: false, error: err.message || 'Connection error during registration' };
+    }
+  };
+
+  const updateBiometrics = async (data: {
+    gender?: Gender | null;
+    age?: number | null;
+    heightFt?: number | null;
+    heightIn?: number | null;
+    activityLevel?: ActivityLevel | null;
+    workoutDaysPerWeek?: number | null;
+  }): Promise<{ success: boolean; user?: User; error?: string }> => {
+    if (!currentUser) {
+      return { success: false, error: 'Please sign in first.' };
+    }
+    try {
+      const res = await fetch(`/api/profile?userId=${encodeURIComponent(currentUser.id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(data),
+      });
+      const resData = await res.json();
+      if (res.ok && resData.user) {
+        setCurrentUser(resData.user);
+        return { success: true, user: resData.user };
+      }
+      return { success: false, error: resData.error || 'Failed to update profile biometrics.' };
+    } catch (err: any) {
+      return { success: false, error: err.message || 'Connection error while saving profile.' };
     }
   };
 
@@ -139,6 +187,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         switchPersona,
         login,
         register,
+        updateBiometrics,
         logout,
         availablePersonas,
         refreshUser,

@@ -8,6 +8,11 @@ import {
   isServerSupabaseConfigured,
   resolveServerUser,
   findAuthUserByEmail,
+  extractBiometrics,
+  getAllAuthUsersMetadataMap,
+  getAuthUserMetadata,
+  persistUserBiometrics,
+  BiometricPatch,
 } from '@/lib/supabase/server';
 import { db } from '@/lib/db/mock-db';
 import { UserStatus } from '@/lib/types';
@@ -197,23 +202,31 @@ export async function GET(req: NextRequest) {
           .order('joined_at', { ascending: false });
 
         if (!error && profiles) {
-          const members = profiles.map((p: any) => ({
-            id: p.id,
-            email: p.email,
-            name: p.name,
-            role: p.role,
-            tier: p.tier || 'none',
-            packageId: p.package_id,
-            packageName: p.package_name,
-            packageType: p.package_type,
-            status: p.status,
-            avatarUrl: p.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
-            assignedInstructorId: p.assigned_instructor_id,
-            assignedInstructorName: p.assigned_instructor_name,
-            membershipExpiresAt: p.membership_expires_at,
-            joinedAt: p.joined_at,
-            phone: p.phone,
-          }));
+          const authMetaMap = await getAllAuthUsersMetadataMap();
+          const members = profiles.map((p: any) => {
+            const authMeta =
+              authMetaMap.get(String(p.id)) ||
+              (p.email ? authMetaMap.get(String(p.email).toLowerCase().trim()) : undefined);
+            const bio = extractBiometrics(p, authMeta);
+            return {
+              id: p.id,
+              email: p.email,
+              name: p.name,
+              role: p.role,
+              tier: p.tier || 'none',
+              packageId: p.package_id,
+              packageName: p.package_name,
+              packageType: p.package_type,
+              status: p.status,
+              avatarUrl: p.avatar_url || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150',
+              assignedInstructorId: p.assigned_instructor_id,
+              assignedInstructorName: p.assigned_instructor_name,
+              membershipExpiresAt: p.membership_expires_at,
+              joinedAt: p.joined_at,
+              phone: p.phone,
+              ...bio,
+            };
+          });
 
           return NextResponse.json({
             members,
@@ -270,7 +283,79 @@ export async function POST(req: NextRequest) {
       paymentMethod = 'Cash / In-Person (Admin Enrolled)',
       customAmount,
       partner,
+      gender,
+      age,
+      heightFt,
+      heightIn,
+      activityLevel,
+      workoutDaysPerWeek,
+      monthlyWeightLossKg,
     } = body;
+
+    const parseBioInput = (src: any): BiometricPatch => {
+      const patch: BiometricPatch = {};
+      if (src?.gender === 'male' || src?.gender === 'female') patch.gender = src.gender;
+      else if (src?.gender === '' || src?.gender === null) patch.gender = null;
+
+      if (src?.age !== undefined) {
+        patch.age =
+          src.age === '' || src.age === null
+            ? null
+            : !Number.isNaN(Number(src.age))
+            ? Math.min(120, Math.max(10, Math.round(Number(src.age))))
+            : undefined;
+      }
+      if (src?.heightFt !== undefined) {
+        patch.heightFt =
+          src.heightFt === '' || src.heightFt === null
+            ? null
+            : !Number.isNaN(Number(src.heightFt))
+            ? Math.min(8, Math.max(2, Math.floor(Number(src.heightFt))))
+            : undefined;
+      }
+      if (src?.heightIn !== undefined) {
+        patch.heightIn =
+          src.heightIn === '' || src.heightIn === null
+            ? null
+            : !Number.isNaN(Number(src.heightIn))
+            ? Math.min(11.9, Math.max(0, Number(src.heightIn)))
+            : undefined;
+      }
+      if (src?.activityLevel !== undefined) {
+        patch.activityLevel = ['sedentary', 'light', 'moderate', 'very_active', 'extra_active'].includes(
+          src.activityLevel
+        )
+          ? src.activityLevel
+          : null;
+      }
+      if (src?.workoutDaysPerWeek !== undefined) {
+        patch.workoutDaysPerWeek =
+          src.workoutDaysPerWeek === '' || src.workoutDaysPerWeek === null
+            ? null
+            : !Number.isNaN(Number(src.workoutDaysPerWeek))
+            ? Math.min(7, Math.max(0, Math.round(Number(src.workoutDaysPerWeek))))
+            : undefined;
+      }
+      if (src?.monthlyWeightLossKg !== undefined) {
+        patch.monthlyWeightLossKg =
+          src.monthlyWeightLossKg === '' || src.monthlyWeightLossKg === null
+            ? null
+            : !Number.isNaN(Number(src.monthlyWeightLossKg))
+            ? Math.min(15, Math.max(-10, Number(src.monthlyWeightLossKg)))
+            : undefined;
+      }
+      return patch;
+    };
+
+    const primaryBiometrics = parseBioInput({
+      gender,
+      age,
+      heightFt,
+      heightIn,
+      activityLevel,
+      workoutDaysPerWeek,
+      monthlyWeightLossKg,
+    });
 
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
       return NextResponse.json({ error: 'Please enter the member full name (min 2 characters).' }, { status: 400 });
@@ -394,7 +479,9 @@ export async function POST(req: NextRequest) {
         password: string;
         phone?: string;
         packageDisplayName: string;
+        biometrics?: BiometricPatch;
       }) => {
+        const bioMeta = acc.biometrics || {};
         const { data: authData, error: authErr } = await supabaseServer!.auth.admin.createUser({
           email: acc.email,
           password: acc.password,
@@ -404,6 +491,13 @@ export async function POST(req: NextRequest) {
             role: safeRole,
             phone: acc.phone || null,
             tier: selectedTier,
+            ...(bioMeta.gender ? { gender: bioMeta.gender } : {}),
+            ...(bioMeta.age != null ? { age: bioMeta.age } : {}),
+            ...(bioMeta.heightFt != null ? { heightFt: bioMeta.heightFt } : {}),
+            ...(bioMeta.heightIn != null ? { heightIn: bioMeta.heightIn } : {}),
+            ...(bioMeta.activityLevel ? { activityLevel: bioMeta.activityLevel } : {}),
+            ...(bioMeta.workoutDaysPerWeek != null ? { workoutDaysPerWeek: bioMeta.workoutDaysPerWeek } : {}),
+            ...(bioMeta.monthlyWeightLossKg != null ? { monthlyWeightLossKg: bioMeta.monthlyWeightLossKg } : {}),
           },
         });
 
@@ -441,6 +535,10 @@ export async function POST(req: NextRequest) {
           throw new Error(`Failed to create profile for ${acc.name}: ${profErr.message}`);
         }
 
+        if (acc.biometrics) {
+          await persistUserBiometrics(String(inserted.id), acc.email, acc.biometrics);
+        }
+
         return {
           id: String(inserted.id),
           email: inserted.email,
@@ -457,6 +555,7 @@ export async function POST(req: NextRequest) {
           membershipExpiresAt: inserted.membership_expires_at,
           joinedAt: inserted.joined_at,
           phone: inserted.phone,
+          ...extractBiometrics(inserted, acc.biometrics),
         };
       };
 
@@ -473,6 +572,7 @@ export async function POST(req: NextRequest) {
                 ? `${priceInfo.name} (Partner: ${partnerCleanName})`
                 : priceInfo.name
               : 'No Active Plan',
+          biometrics: primaryBiometrics,
         });
         userId = createdMember.id;
 
@@ -484,6 +584,7 @@ export async function POST(req: NextRequest) {
             password: partnerPassword,
             phone: partnerPhone || undefined,
             packageDisplayName: `${priceInfo.name} (Partner: ${cleanName})`,
+            biometrics: parseBioInput(partner),
           });
           partnerUserId = createdPartnerMember.id;
         }
@@ -674,6 +775,13 @@ export async function PATCH(req: NextRequest) {
       recordPayment,
       paymentMethod,
       customAmount,
+      gender,
+      age,
+      heightFt,
+      heightIn,
+      activityLevel,
+      workoutDaysPerWeek,
+      monthlyWeightLossKg,
     } = body;
 
     if (!memberId) {
@@ -883,6 +991,76 @@ export async function PATCH(req: NextRequest) {
           return NextResponse.json({ error: updErr.message }, { status: 400 });
         }
 
+        // Persist optional biometrics & admin-controlled monthly weight loss target
+        const bioPatch: BiometricPatch = {};
+        if (gender !== undefined) {
+          bioPatch.gender = gender === 'male' || gender === 'female' ? gender : null;
+          changedFields.push(`Gender: ${bioPatch.gender || 'Cleared'}`);
+        }
+        if (age !== undefined) {
+          bioPatch.age =
+            age === '' || age === null
+              ? null
+              : !Number.isNaN(Number(age))
+              ? Math.min(120, Math.max(10, Math.round(Number(age))))
+              : undefined;
+          if (bioPatch.age !== undefined) changedFields.push(`Age: ${bioPatch.age ?? 'Cleared'}`);
+        }
+        if (heightFt !== undefined) {
+          bioPatch.heightFt =
+            heightFt === '' || heightFt === null
+              ? null
+              : !Number.isNaN(Number(heightFt))
+              ? Math.min(8, Math.max(2, Math.floor(Number(heightFt))))
+              : undefined;
+        }
+        if (heightIn !== undefined) {
+          bioPatch.heightIn =
+            heightIn === '' || heightIn === null
+              ? null
+              : !Number.isNaN(Number(heightIn))
+              ? Math.min(11.9, Math.max(0, Number(heightIn)))
+              : undefined;
+        }
+        if (heightFt !== undefined || heightIn !== undefined) {
+          changedFields.push(`Height: ${bioPatch.heightFt ?? '—'}' ${bioPatch.heightIn ?? 0}"`);
+        }
+        if (activityLevel !== undefined) {
+          bioPatch.activityLevel = ['sedentary', 'light', 'moderate', 'very_active', 'extra_active'].includes(
+            activityLevel
+          )
+            ? activityLevel
+            : null;
+          changedFields.push(`Activity: ${bioPatch.activityLevel || 'Cleared'}`);
+        }
+        if (workoutDaysPerWeek !== undefined) {
+          bioPatch.workoutDaysPerWeek =
+            workoutDaysPerWeek === '' || workoutDaysPerWeek === null
+              ? null
+              : !Number.isNaN(Number(workoutDaysPerWeek))
+              ? Math.min(7, Math.max(0, Math.round(Number(workoutDaysPerWeek))))
+              : undefined;
+          if (bioPatch.workoutDaysPerWeek !== undefined) {
+            changedFields.push(`Workout Days: ${bioPatch.workoutDaysPerWeek ?? 'Cleared'}/wk`);
+          }
+        }
+        if (monthlyWeightLossKg !== undefined) {
+          bioPatch.monthlyWeightLossKg =
+            monthlyWeightLossKg === '' || monthlyWeightLossKg === null
+              ? null
+              : !Number.isNaN(Number(monthlyWeightLossKg))
+              ? Math.min(15, Math.max(-10, Number(monthlyWeightLossKg)))
+              : undefined;
+          if (bioPatch.monthlyWeightLossKg !== undefined) {
+            changedFields.push(`Monthly Goal: ${bioPatch.monthlyWeightLossKg ?? 0} kg/mo`);
+          }
+        }
+
+        if (Object.keys(bioPatch).length > 0) {
+          await persistUserBiometrics(memberId, updatedProf.email, bioPatch);
+        }
+        const mergedAuthMeta = await getAuthUserMetadata(memberId, updatedProf.email);
+
         // Update local mock cache if present
         const localMatch = db.users.find((u) => u.id === memberId);
         if (localMatch) {
@@ -990,6 +1168,7 @@ export async function PATCH(req: NextRequest) {
             membershipExpiresAt: updatedProf.membership_expires_at,
             joinedAt: updatedProf.joined_at,
             avatarUrl: updatedProf.avatar_url,
+            ...extractBiometrics(updatedProf, { ...(mergedAuthMeta || {}), ...bioPatch }),
           },
         });
       }

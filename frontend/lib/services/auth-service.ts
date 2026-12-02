@@ -71,6 +71,13 @@ export class AuthService {
     packageType?: 'sole' | 'couple' | 'coaching';
     status?: User['status'];
     membershipExpiresAt?: string;
+    gender?: User['gender'];
+    age?: number;
+    heightFt?: number;
+    heightIn?: number;
+    activityLevel?: User['activityLevel'];
+    workoutDaysPerWeek?: number;
+    monthlyWeightLossKg?: number;
   }): User {
     const cleanEmail = data.email.toLowerCase().trim();
     const existing = this.getUserByEmail(cleanEmail);
@@ -96,6 +103,13 @@ export class AuthService {
       avatarUrl: `https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?w=150&auto=format&fit=crop&q=80`,
       joinedAt: new Date().toISOString(),
       membershipExpiresAt: data.membershipExpiresAt,
+      gender: data.gender,
+      age: data.age,
+      heightFt: data.heightFt,
+      heightIn: data.heightIn,
+      activityLevel: data.activityLevel,
+      workoutDaysPerWeek: data.workoutDaysPerWeek,
+      monthlyWeightLossKg: data.monthlyWeightLossKg,
     };
 
     if (existing) {

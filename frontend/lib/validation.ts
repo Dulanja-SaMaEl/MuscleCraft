@@ -28,7 +28,20 @@ export const AddMeasurementSchema = z.object({
   hipsCm: z.number().positive().max(200).optional(),
   armsCm: z.number().positive().max(100).optional(),
   thighsCm: z.number().positive().max(120).optional(),
+  neckIn: z.number().positive().max(40).optional(),
+  bmi: z.number().positive().max(100).optional(),
+  heightFt: z.number().int().min(2).max(8).optional(),
+  heightIn: z.number().min(0).max(11.9).optional(),
   notes: z.string().max(500).optional(),
+});
+
+export const UpdateBiometricsSchema = z.object({
+  gender: z.enum(['male', 'female']).optional().nullable(),
+  age: z.number().int().min(10).max(120).optional().nullable(),
+  heightFt: z.number().int().min(2).max(8).optional().nullable(),
+  heightIn: z.number().min(0).max(11.9).optional().nullable(),
+  activityLevel: z.enum(['sedentary', 'light', 'moderate', 'very_active', 'extra_active']).optional().nullable(),
+  workoutDaysPerWeek: z.number().int().min(0).max(7).optional().nullable(),
 });
 
 export const SaveDietPlanSchema = z.object({

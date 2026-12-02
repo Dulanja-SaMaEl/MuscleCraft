@@ -61,6 +61,8 @@ export class CoachingService {
       hipsCm?: number;
       armsCm?: number;
       thighsCm?: number;
+      neckIn?: number;
+      bmi?: number;
       notes?: string;
     }
   ): BodyMeasurement {
@@ -80,6 +82,8 @@ export class CoachingService {
       hipsCm: data.hipsCm,
       armsCm: data.armsCm,
       thighsCm: data.thighsCm,
+      neckIn: data.neckIn,
+      bmi: data.bmi,
       notes: data.notes,
     };
 

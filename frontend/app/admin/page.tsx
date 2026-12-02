@@ -354,6 +354,13 @@ export default function AdminDashboard() {
     partnerEmail: '',
     partnerPassword: '',
     partnerPhone: '',
+    gender: '' as '' | 'male' | 'female',
+    age: '',
+    heightFt: '',
+    heightIn: '',
+    workoutDaysPerWeek: '',
+    activityLevel: '',
+    monthlyWeightLossKg: '',
   });
 
   useEffect(() => {
@@ -696,6 +703,13 @@ export default function AdminDashboard() {
         partnerEmail: '',
         partnerPassword: '',
         partnerPhone: '',
+        gender: '',
+        age: '',
+        heightFt: '',
+        heightIn: '',
+        workoutDaysPerWeek: '',
+        activityLevel: '',
+        monthlyWeightLossKg: '',
       });
       await loadAdminData();
     } catch (err: any) {
@@ -772,6 +786,13 @@ export default function AdminDashboard() {
     recordPayment?: boolean;
     paymentMethod?: string;
     customAmount?: number | null;
+    gender?: User['gender'] | null;
+    age?: number | null;
+    heightFt?: number | null;
+    heightIn?: number | null;
+    activityLevel?: User['activityLevel'] | null;
+    workoutDaysPerWeek?: number | null;
+    monthlyWeightLossKg?: number | null;
   }) => {
     const adminId = currentUser?.id || 'usr_admin_1';
     const res = await fetch(`/api/admin/members?adminId=${adminId}`, {
@@ -2668,6 +2689,21 @@ export default function AdminDashboard() {
               members={members}
               isLoading={isLoadingData}
               onSaveFeedback={handleSaveFeedback}
+              onUpdateMemberBiometrics={async (memberId, bioPayload) => {
+                const adminId = currentUser?.id || '';
+                const res = await fetch(`/api/admin/members?adminId=${encodeURIComponent(adminId)}`, {
+                  method: 'PATCH',
+                  headers: { 'Content-Type': 'application/json' },
+                  body: JSON.stringify({ memberId, action: 'edit', ...bioPayload }),
+                });
+                const data = await res.json();
+                if (!res.ok) throw new Error(data.error || 'Failed to save athlete biometrics & goal.');
+                setActionMessage({
+                  type: 'success',
+                  text: data.message || 'Athlete biometrics & monthly calorie goal updated.',
+                });
+                await loadAdminData();
+              }}
             />
           )}
 
@@ -3119,6 +3155,113 @@ export default function AdminDashboard() {
                 </div>
               )}
 
+              {/* Optional Athlete Biometrics & Monthly Weight Loss Target */}
+              {newMemberForm.role === 'client' && (
+                <div className="p-4 rounded-2xl bg-[#161620] border border-white/[0.08] space-y-3">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-gray-300 block">
+                    Athlete Biometrics &amp; Monthly Weight Loss Goal (Optional)
+                  </span>
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Gender</label>
+                      <select
+                        value={newMemberForm.gender}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, gender: e.target.value as any })}
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white min-h-[38px]"
+                      >
+                        <option value="">Not set</option>
+                        <option value="male">Male</option>
+                        <option value="female">Female</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Age</label>
+                      <input
+                        type="number"
+                        min={10}
+                        max={120}
+                        value={newMemberForm.age}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, age: e.target.value })}
+                        placeholder="e.g. 28"
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Height (Ft)</label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={8}
+                        value={newMemberForm.heightFt}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, heightFt: e.target.value })}
+                        placeholder="5"
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono min-h-[38px]"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Height (In)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={11.9}
+                        step={0.5}
+                        value={newMemberForm.heightIn}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, heightIn: e.target.value })}
+                        placeholder="9"
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white font-mono min-h-[38px]"
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Workout Days / Wk</label>
+                      <select
+                        value={newMemberForm.workoutDaysPerWeek}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, workoutDaysPerWeek: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white min-h-[38px]"
+                      >
+                        <option value="">Not set</option>
+                        {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
+                          <option key={d} value={String(d)}>
+                            {d} days/wk
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-gray-400 block mb-1">Activity Level</label>
+                      <select
+                        value={newMemberForm.activityLevel}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, activityLevel: e.target.value })}
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-white/10 rounded-xl text-xs text-white min-h-[38px]"
+                      >
+                        <option value="">Auto / Not set</option>
+                        <option value="sedentary">Sedentary</option>
+                        <option value="light">Lightly Active</option>
+                        <option value="moderate">Moderately Active</option>
+                        <option value="very_active">Very Active</option>
+                        <option value="extra_active">Extra Active</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label className="text-[10.5px] font-semibold text-amber-300 block mb-1">
+                        Monthly Loss Goal (kg)
+                      </label>
+                      <input
+                        type="number"
+                        step={0.5}
+                        min={-10}
+                        max={15}
+                        value={newMemberForm.monthlyWeightLossKg}
+                        onChange={(e) => setNewMemberForm({ ...newMemberForm, monthlyWeightLossKg: e.target.value })}
+                        placeholder="e.g. 2.0"
+                        className="w-full px-2.5 py-2 bg-[#111116] border border-amber-500/40 rounded-xl text-xs text-white font-mono min-h-[38px]"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {newMemberForm.role === 'client' && newMemberForm.status === 'active' && (
                 <div className="p-4 rounded-2xl bg-emerald-950/25 border border-emerald-500/30 space-y-3">
                   <div className="flex items-start justify-between gap-3">
@@ -3304,6 +3447,14 @@ export default function AdminDashboard() {
           member={editingMember}
           coaches={staffCoaches}
           currentUserId={currentUser?.id}
+          latestWeightKg={
+            (() => {
+              const memberLogs = allClientMeasurements
+                .filter((m) => m.userId === editingMember.id)
+                .sort((a, b) => b.weekNumber - a.weekNumber);
+              return memberLogs[0]?.weightKg ?? null;
+            })()
+          }
           onClose={() => setEditingMember(null)}
           onSave={handleEditMember}
         />

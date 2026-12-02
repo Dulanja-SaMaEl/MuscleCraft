@@ -30,13 +30,32 @@ import {
   ClipboardList,
   X,
   Check,
+  Flame,
+  Sliders,
+  HeartPulse,
 } from 'lucide-react';
-import { BodyMeasurement, DietPlan, Appointment, ExerciseVideo, PaymentRecord, GYM_PACKAGES } from '@/lib/types';
+import {
+  ActivityLevel,
+  BodyMeasurement,
+  DietPlan,
+  Appointment,
+  ExerciseVideo,
+  Gender,
+  PaymentRecord,
+  GYM_PACKAGES,
+} from '@/lib/types';
 import MuscleCraftVideoPlayer from '@/components/video/MuscleCraftVideoPlayer';
+import {
+  ACTIVITY_LEVEL_OPTIONS,
+  calculateBMI,
+  calculateCaloriePlan,
+  formatHeight,
+  suggestActivityLevelFromDays,
+} from '@/lib/utils/fitness-metrics';
 
 export default function ClientDashboard() {
   const router = useRouter();
-  const { currentUser, logout, loading: authLoading } = useAuth();
+  const { currentUser, logout, loading: authLoading, updateBiometrics, refreshUser } = useAuth();
 
   const handleLogout = () => {
     logout();
@@ -60,9 +79,24 @@ export default function ClientDashboard() {
   const [newWaist, setNewWaist] = useState('');
   const [newChest, setNewChest] = useState('');
   const [newArms, setNewArms] = useState('');
+  const [newNeck, setNewNeck] = useState('');
+  const [newHeightFt, setNewHeightFt] = useState('');
+  const [newHeightIn, setNewHeightIn] = useState('');
   const [measNotes, setMeasNotes] = useState('');
   const [measSubmitting, setMeasSubmitting] = useState(false);
   const [measError, setMeasError] = useState<string | null>(null);
+
+  // Biometrics & Activity Modal States (Client Self-Update)
+  const [bioModalOpen, setBioModalOpen] = useState(false);
+  const [bioGender, setBioGender] = useState<Gender | ''>('');
+  const [bioAge, setBioAge] = useState('');
+  const [bioHeightFt, setBioHeightFt] = useState('');
+  const [bioHeightIn, setBioHeightIn] = useState('');
+  const [bioWorkoutDays, setBioWorkoutDays] = useState('');
+  const [bioActivity, setBioActivity] = useState<ActivityLevel | ''>('');
+  const [bioSaving, setBioSaving] = useState(false);
+  const [bioError, setBioError] = useState<string | null>(null);
+  const [bioSuccess, setBioSuccess] = useState<string | null>(null);
 
   // Bank Transfer Slip Submission & Viewer States
   const [slipModalOpen, setSlipModalOpen] = useState(false);
@@ -89,8 +123,77 @@ export default function ClientDashboard() {
     setSlipPackageTier(
       currentUser.tier && currentUser.tier !== 'none' ? currentUser.tier : 'sole_3m'
     );
+    setNewHeightFt(currentUser.heightFt !== undefined ? String(currentUser.heightFt) : '');
+    setNewHeightIn(currentUser.heightIn !== undefined ? String(currentUser.heightIn) : '');
     loadClientData();
   }, [currentUser, authLoading]);
+
+  const openBiometricsModal = () => {
+    setBioGender(currentUser?.gender || '');
+    setBioAge(currentUser?.age !== undefined ? String(currentUser.age) : '');
+    setBioHeightFt(currentUser?.heightFt !== undefined ? String(currentUser.heightFt) : '');
+    setBioHeightIn(currentUser?.heightIn !== undefined ? String(currentUser.heightIn) : '');
+    setBioWorkoutDays(
+      currentUser?.workoutDaysPerWeek !== undefined ? String(currentUser.workoutDaysPerWeek) : ''
+    );
+    setBioActivity(currentUser?.activityLevel || '');
+    setBioError(null);
+    setBioSuccess(null);
+    setBioModalOpen(true);
+  };
+
+  const handleSaveBiometrics = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBioError(null);
+    setBioSuccess(null);
+
+    if (bioAge.trim() !== '') {
+      const a = parseInt(bioAge, 10);
+      if (Number.isNaN(a) || a < 10 || a > 120) {
+        setBioError('Please enter a valid age (number between 10 and 120).');
+        return;
+      }
+    }
+    if (bioHeightFt.trim() !== '') {
+      const ft = parseInt(bioHeightFt, 10);
+      if (Number.isNaN(ft) || ft < 2 || ft > 8) {
+        setBioError('Height (Feet) must be between 2 and 8.');
+        return;
+      }
+    }
+    if (bioHeightIn.trim() !== '') {
+      const inc = parseFloat(bioHeightIn);
+      if (Number.isNaN(inc) || inc < 0 || inc >= 12) {
+        setBioError('Height (Inches) must be between 0 and 11.9.');
+        return;
+      }
+    }
+
+    setBioSaving(true);
+    try {
+      const res = await updateBiometrics({
+        gender: bioGender || null,
+        age: bioAge.trim() !== '' ? parseInt(bioAge, 10) : null,
+        heightFt: bioHeightFt.trim() !== '' ? parseInt(bioHeightFt, 10) : null,
+        heightIn: bioHeightIn.trim() !== '' ? parseFloat(bioHeightIn) : bioHeightFt.trim() !== '' ? 0 : null,
+        workoutDaysPerWeek: bioWorkoutDays !== '' ? parseInt(bioWorkoutDays, 10) : null,
+        activityLevel: bioActivity || null,
+      });
+      if (!res.success) {
+        setBioError(res.error || 'Failed to save biometrics.');
+        return;
+      }
+      setBioSuccess('Biometrics & activity settings saved! Your BMI and daily calorie target are now updated.');
+      setTimeout(() => {
+        setBioModalOpen(false);
+        setBioSuccess(null);
+      }, 700);
+    } catch (err: any) {
+      setBioError(err.message || 'Error saving biometrics.');
+    } finally {
+      setBioSaving(false);
+    }
+  };
 
   const loadClientData = async () => {
     if (!currentUser) return;
@@ -270,6 +373,11 @@ export default function ClientDashboard() {
       if (newWaist && !isNaN(parseFloat(newWaist))) payload.waistCm = parseFloat(newWaist);
       if (newChest && !isNaN(parseFloat(newChest))) payload.chestCm = parseFloat(newChest);
       if (newArms && !isNaN(parseFloat(newArms))) payload.armsCm = parseFloat(newArms);
+      if (newNeck && !isNaN(parseFloat(newNeck))) payload.neckIn = parseFloat(newNeck);
+      if (newHeightFt && !isNaN(parseInt(newHeightFt, 10))) {
+        payload.heightFt = parseInt(newHeightFt, 10);
+        payload.heightIn = newHeightIn && !isNaN(parseFloat(newHeightIn)) ? parseFloat(newHeightIn) : 0;
+      }
       if (measNotes.trim()) payload.notes = measNotes.trim();
 
       const res = await fetch(`/api/measurements?userId=${currentUser.id}&clientId=${currentUser.id}`, {
@@ -291,9 +399,13 @@ export default function ClientDashboard() {
       setNewWaist('');
       setNewChest('');
       setNewArms('');
+      setNewNeck('');
       setMeasNotes('');
       setMeasError(null);
       await loadClientData();
+      if (payload.heightFt !== undefined) {
+        await refreshUser();
+      }
     } catch (err: any) {
       console.error('Failed to log measurement:', err);
       setMeasError(err.message || 'Connection error while saving weekly check-in.');
@@ -343,6 +455,26 @@ export default function ClientDashboard() {
     latestMeas?.armsCm && initialMeas?.armsCm && measurements.length > 1
       ? Number((latestMeas.armsCm - initialMeas.armsCm).toFixed(1))
       : null;
+
+  const caloriePlan = calculateCaloriePlan({
+    gender: currentUser?.gender,
+    age: currentUser?.age,
+    weightKg: latestMeas?.weightKg ?? null,
+    heightFt: currentUser?.heightFt,
+    heightIn: currentUser?.heightIn,
+    activityLevel: currentUser?.activityLevel,
+    workoutDaysPerWeek: currentUser?.workoutDaysPerWeek,
+    monthlyWeightLossKg: currentUser?.monthlyWeightLossKg,
+  });
+
+  const modalLiveBmi = calculateBMI(
+    newWeight ? parseFloat(newWeight) : null,
+    newHeightFt ? parseInt(newHeightFt, 10) : currentUser?.heightFt,
+    newHeightIn !== '' ? parseFloat(newHeightIn) : currentUser?.heightIn ?? 0
+  );
+
+  const needsInitialBiometrics =
+    currentUser?.role === 'client' && (!currentUser?.gender || !currentUser?.age);
 
   // Loading auth state
   if (authLoading || !currentUser) {
@@ -592,7 +724,7 @@ export default function ClientDashboard() {
                 </span>
               </div>
 
-              <div className="flex flex-wrap items-center gap-4 text-xs text-gray-400 mt-2">
+              <div className="flex flex-wrap items-center gap-3 text-xs text-gray-400 mt-2">
                 <span>Email: {currentUser?.email || 'N/A'}</span>
                 <span>•</span>
                 <span>
@@ -607,28 +739,72 @@ export default function ClientDashboard() {
                       : 'Active'}
                   </strong>
                 </span>
+                {(currentUser?.gender || currentUser?.age || currentUser?.heightFt) && (
+                  <>
+                    <span>•</span>
+                    <span className="text-gray-300 font-mono text-[11px]">
+                      {currentUser?.gender ? `${currentUser.gender === 'male' ? 'Male' : 'Female'}` : ''}
+                      {currentUser?.age ? `${currentUser?.gender ? ' · ' : ''}Age ${currentUser.age}` : ''}
+                      {currentUser?.heightFt ? `${currentUser?.gender || currentUser?.age ? ' · ' : ''}${formatHeight(currentUser.heightFt, currentUser.heightIn)}` : ''}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto">
+          <div className="flex flex-wrap items-center gap-2.5 w-full md:w-auto">
+            <button
+              type="button"
+              onClick={openBiometricsModal}
+              className="flex-1 md:flex-initial px-3.5 py-2.5 bg-white/[0.05] hover:bg-white/[0.1] border border-white/15 text-gray-100 font-semibold text-xs sm:text-[13px] uppercase tracking-wide rounded flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Sliders className="w-3.5 h-3.5 text-gold" /> Biometrics &amp; Profile
+            </button>
+
             <button
               onClick={() => setLogModalOpen(true)}
-              className="flex-1 md:flex-initial px-4 py-2.5 bg-[#D4A359] hover:bg-[#C2934B] text-[#111111] font-semibold text-[13px] sm:text-[14px] uppercase tracking-wide rounded flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
+              className="flex-1 md:flex-initial px-4 py-2.5 bg-[#D4A359] hover:bg-[#C2934B] text-[#111111] font-semibold text-xs sm:text-[13px] uppercase tracking-wide rounded flex items-center justify-center gap-1.5 transition-colors shadow-sm cursor-pointer"
             >
-              <Plus className="w-3.5 h-3.5" /> Log Weekly Measurements
+              <Plus className="w-3.5 h-3.5" /> Log Measurements
             </button>
 
             <button
               type="button"
               onClick={handleLogout}
-              className="px-4 py-2.5 rounded border border-rose-500/30 hover:border-rose-500/60 bg-rose-950/30 hover:bg-rose-950/50 text-rose-300 hover:text-rose-200 font-semibold text-[13px] sm:text-[14px] uppercase tracking-wide flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+              className="px-4 py-2.5 rounded border border-rose-500/30 hover:border-rose-500/60 bg-rose-950/30 hover:bg-rose-950/50 text-rose-300 hover:text-rose-200 font-semibold text-xs sm:text-[13px] uppercase tracking-wide flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
               title="Log out of Client Portal"
             >
               <LogOut className="w-3.5 h-3.5" /> Logout
             </button>
           </div>
         </div>
+
+        {/* Prompt existing clients to enter Gender & Age if missing */}
+        {needsInitialBiometrics && (
+          <div className="mb-6 p-4 sm:p-5 rounded-2xl bg-crimson-950/30 border border-crimson-500/40 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-start gap-3">
+              <div className="w-9 h-9 rounded-xl bg-crimson-600/20 border border-crimson-500/40 flex items-center justify-center text-crimson-300 shrink-0">
+                <HeartPulse className="w-4 h-4" />
+              </div>
+              <div>
+                <h2 className="text-sm font-bold text-white">
+                  Complete Your Gender, Age &amp; Height for Daily Calorie &amp; BMI Tracking
+                </h2>
+                <p className="text-xs text-gray-300 mt-0.5">
+                  Add your Gender, Age, Height (ft &amp; in), and Activity Level so your portal automatically calculates your BMI and personalized Daily Calorie Target.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={openBiometricsModal}
+              className="px-5 py-2.5 rounded-xl bg-crimson-600 hover:bg-crimson-500 text-white text-xs font-bold uppercase tracking-wider shrink-0 cursor-pointer min-h-[42px]"
+            >
+              Complete Biometrics →
+            </button>
+          </div>
+        )}
 
         {/* ── REGULAR MEMBERSHIP NOTIFICATION BANNERS (SOLE & COUPLE) ── */}
         {!is90DayClient && isExpired && (
@@ -880,6 +1056,197 @@ export default function ClientDashboard() {
               </div>
             </div>
 
+            {/* Daily Calorie Consumption & BMI Intelligence Card */}
+            <div className="bg-[#121215] border border-gold/30 p-5 sm:p-6 rounded-xl shadow-lg space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.07] pb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 rounded-xl bg-gold/15 border border-gold/35 flex items-center justify-center text-gold shrink-0">
+                    <Flame className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white uppercase tracking-wider">
+                      Daily Calorie Consumption &amp; BMI Calculator
+                    </h3>
+                    <p className="text-xs text-gray-400">
+                      Calculated from your Gender, Age, Height, Weight, Activity Level &amp; Coach&apos;s Monthly Goal.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={openBiometricsModal}
+                  className="px-3.5 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-gray-200 hover:text-white flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                >
+                  <Sliders className="w-3.5 h-3.5 text-gold" />
+                  <span>Update Biometrics</span>
+                </button>
+              </div>
+
+              {caloriePlan.recommendedDailyCalories ? (
+                <>
+                  <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-stretch">
+                    {/* Hero Daily Calorie Target */}
+                    <div className="md:col-span-5 bg-gradient-to-br from-gold/15 via-[#18181f] to-[#121216] border border-gold/40 rounded-xl p-5 flex flex-col justify-between">
+                      <div>
+                        <span className="text-[10.5px] font-bold uppercase tracking-widest text-gold block">
+                          Daily Calorie Consumption Needed
+                        </span>
+                        <div className="mt-2 flex items-baseline gap-2">
+                          <span className="text-3xl sm:text-4xl font-extrabold text-white font-mono">
+                            {caloriePlan.recommendedDailyCalories.toLocaleString()}
+                          </span>
+                          <span className="text-xs font-bold text-gold uppercase">kcal / day</span>
+                        </div>
+                      </div>
+                      <p className="text-[11px] text-gray-300 mt-3 leading-relaxed">
+                        {currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg > 0 ? (
+                          <>
+                            Includes Coach&apos;s target of{' '}
+                            <strong className="text-white">-{currentUser.monthlyWeightLossKg} kg/month</strong> (
+                            <strong className="text-gold">-{caloriePlan.dailyDeficit} kcal/day</strong> deficit).
+                          </>
+                        ) : currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg < 0 ? (
+                          <>
+                            Includes Coach&apos;s lean gain target of{' '}
+                            <strong className="text-white">+{Math.abs(currentUser.monthlyWeightLossKg)} kg/month</strong> (
+                            <strong className="text-emerald-400">+{Math.abs(caloriePlan.dailyDeficit)} kcal/day</strong> surplus).
+                          </>
+                        ) : (
+                          <>
+                            Showing daily maintenance calories (TDEE). Coach Adeesha can set a monthly weight loss target anytime.
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    {/* Supporting Metrics Grid */}
+                    <div className="md:col-span-7 grid grid-cols-2 sm:grid-cols-3 gap-3">
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                          Your BMI
+                        </span>
+                        <span className="text-xl font-extrabold text-white font-mono mt-1 block">
+                          {caloriePlan.bmi ? caloriePlan.bmi.bmi : '—'}
+                        </span>
+                        {caloriePlan.bmi && (
+                          <span
+                            className={`inline-block mt-1 text-[10px] font-bold px-2 py-0.5 rounded-full border ${caloriePlan.bmi.badgeClass}`}
+                          >
+                            {caloriePlan.bmi.category}
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                          Maintenance (TDEE)
+                        </span>
+                        <span className="text-xl font-extrabold text-white font-mono mt-1 block">
+                          {caloriePlan.tdee?.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] text-gray-400 mt-1 block">kcal / day</span>
+                      </div>
+
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                          Basal Rate (BMR)
+                        </span>
+                        <span className="text-xl font-extrabold text-white font-mono mt-1 block">
+                          {caloriePlan.bmr?.toLocaleString()}
+                        </span>
+                        <span className="text-[10px] text-gray-400 mt-1 block">kcal at rest</span>
+                      </div>
+
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                          Height &amp; Age
+                        </span>
+                        <span className="text-sm font-bold text-white font-mono mt-1 block">
+                          {formatHeight(currentUser?.heightFt, currentUser?.heightIn)} · {currentUser?.age}y
+                        </span>
+                        <span className="text-[10px] text-gray-400 capitalize mt-0.5 block">
+                          {currentUser?.gender}
+                        </span>
+                      </div>
+
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-gray-400 block">
+                          Activity &amp; Schedule
+                        </span>
+                        <span className="text-sm font-bold text-white mt-1 block">
+                          {caloriePlan.activityOption?.shortLabel || '—'}
+                        </span>
+                        <span className="text-[10px] text-gray-400 mt-0.5 block">
+                          {currentUser?.workoutDaysPerWeek !== undefined
+                            ? `${currentUser.workoutDaysPerWeek} workout days/wk`
+                            : caloriePlan.activityOption?.suggestedDays}
+                        </span>
+                      </div>
+
+                      <div className="bg-[#18181d] border border-white/[0.06] p-3.5 rounded-xl">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-amber-400 block">
+                          Coach Monthly Goal
+                        </span>
+                        <span className="text-sm font-extrabold text-amber-300 font-mono mt-1 block">
+                          {currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg > 0
+                            ? `-${currentUser.monthlyWeightLossKg} kg / mo`
+                            : currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg < 0
+                            ? `+${Math.abs(currentUser.monthlyWeightLossKg)} kg / mo`
+                            : 'Maintenance'}
+                        </span>
+                        <span className="text-[10px] text-gray-500 mt-0.5 block">Set by Admin</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {caloriePlan.belowSafetyFloor && (
+                    <div className="p-3 rounded-xl bg-amber-950/40 border border-amber-500/40 text-[11px] text-amber-200 flex items-start gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Raw deficit math ({caloriePlan.rawDailyCalories?.toLocaleString()} kcal) is below the safe daily minimum ({caloriePlan.safetyFloor?.toLocaleString()} kcal for {currentUser?.gender}). Showing the safe floor of{' '}
+                        <strong>{caloriePlan.recommendedDailyCalories.toLocaleString()} kcal/day</strong> — consult Coach Adeesha to fine-tune your pace.
+                      </span>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <div className="p-5 rounded-xl bg-[#18181d] border border-dashed border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                  <div className="space-y-1">
+                    <span className="text-xs font-bold text-white block">
+                      Finish Your Biometrics to Unlock Your Daily Calorie Target &amp; BMI
+                    </span>
+                    <p className="text-xs text-gray-400">
+                      Still needed:{' '}
+                      <strong className="text-amber-300">{caloriePlan.missingFields.join(', ')}</strong>.
+                      {caloriePlan.bmi && (
+                        <>
+                          {' '}Current BMI: <strong className={caloriePlan.bmi.textClass}>{caloriePlan.bmi.bmi} ({caloriePlan.bmi.category})</strong>.
+                        </>
+                      )}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={openBiometricsModal}
+                      className="px-4 py-2 rounded-lg bg-gold text-black font-bold text-xs uppercase cursor-pointer"
+                    >
+                      Set Biometrics
+                    </button>
+                    {!latestMeas && (
+                      <button
+                        type="button"
+                        onClick={() => setLogModalOpen(true)}
+                        className="px-4 py-2 rounded-lg bg-white/10 hover:bg-white/15 text-white font-bold text-xs uppercase cursor-pointer"
+                      >
+                        Log Weight
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+
             {/* Scheduled Consultations & Group Cohort Sessions */}
             <div className="bg-[#121215] border border-white/[0.08] p-6 rounded-lg space-y-4">
               <div className="flex items-center justify-between border-b border-white/[0.06] pb-3">
@@ -1095,17 +1462,19 @@ export default function ClientDashboard() {
                       <th className="py-3 px-4">Week</th>
                       <th className="py-3 px-4">Date</th>
                       <th className="py-3 px-4">Weight</th>
+                      <th className="py-3 px-4">BMI</th>
                       <th className="py-3 px-4">Body Fat</th>
                       <th className="py-3 px-4">Waist</th>
                       <th className="py-3 px-4">Chest</th>
                       <th className="py-3 px-4">Arms</th>
+                      <th className="py-3 px-4">Neck</th>
                       <th className="py-3 px-4">Coach Feedback</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-white/[0.04]">
                     {measurements.length === 0 ? (
                       <tr>
-                        <td colSpan={8} className="py-12 text-center text-gray-400">
+                        <td colSpan={10} className="py-12 text-center text-gray-400">
                           <div className="flex flex-col items-center justify-center gap-2">
                             <ClipboardList className="w-6 h-6 text-gray-500" />
                             <span className="font-semibold text-gray-300 text-xs uppercase tracking-wider">
@@ -1118,24 +1487,30 @@ export default function ClientDashboard() {
                         </td>
                       </tr>
                     ) : (
-                      measurements.map((m) => (
-                        <tr key={m.id} className="hover:bg-white/[0.02] transition-colors">
-                          <td className="py-3.5 px-4 font-bold text-gold">Week {m.weekNumber}</td>
-                          <td className="py-3.5 px-4 text-gray-300 font-mono">{m.date}</td>
-                          <td className="py-3.5 px-4 font-bold text-white font-mono">{m.weightKg} kg</td>
-                          <td className="py-3.5 px-4 text-gray-300 font-mono">{m.bodyFatPercentage ? `${m.bodyFatPercentage}%` : '—'}</td>
-                          <td className="py-3.5 px-4 text-gray-300 font-mono">{m.waistCm ? `${m.waistCm} in` : '—'}</td>
-                          <td className="py-3.5 px-4 text-gray-300 font-mono">{m.chestCm ? `${m.chestCm} in` : '—'}</td>
-                          <td className="py-3.5 px-4 text-gray-300 font-mono">{m.armsCm ? `${m.armsCm} in` : '—'}</td>
-                          <td className="py-3.5 px-4 text-gray-300 italic max-w-xs">
-                            {m.coachFeedback ? (
-                              <span className="text-gold font-medium">"{m.coachFeedback}"</span>
-                            ) : (
-                              <span className="text-gray-500">Awaiting coach review</span>
-                            )}
-                          </td>
-                        </tr>
-                      ))
+                      measurements.map((m) => {
+                        const rowBmi =
+                          m.bmi ?? calculateBMI(m.weightKg, currentUser?.heightFt, currentUser?.heightIn)?.bmi;
+                        return (
+                          <tr key={m.id} className="hover:bg-white/[0.02] transition-colors">
+                            <td className="py-3.5 px-4 font-bold text-gold">Week {m.weekNumber}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.date}</td>
+                            <td className="py-3.5 px-4 font-bold text-white font-mono">{m.weightKg} kg</td>
+                            <td className="py-3.5 px-4 text-amber-300 font-mono font-semibold">{rowBmi || '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.bodyFatPercentage ? `${m.bodyFatPercentage}%` : '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.waistCm ? `${m.waistCm} in` : '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.chestCm ? `${m.chestCm} in` : '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.armsCm ? `${m.armsCm} in` : '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 font-mono">{m.neckIn ? `${m.neckIn} in` : '—'}</td>
+                            <td className="py-3.5 px-4 text-gray-300 italic max-w-xs">
+                              {m.coachFeedback ? (
+                                <span className="text-gold font-medium">"{m.coachFeedback}"</span>
+                              ) : (
+                                <span className="text-gray-500">Awaiting coach review</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -1172,6 +1547,40 @@ export default function ClientDashboard() {
             </div>
           ) : (
           <div className="space-y-6">
+            {/* Live Calculated Daily Calorie Target Banner inside Nutrition Tab */}
+            <div className="bg-[#121215] border border-gold/30 p-5 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <span className="text-[10px] font-bold uppercase tracking-widest text-gold block">
+                  Personalized Daily Calorie Consumption Needed
+                </span>
+                {caloriePlan.recommendedDailyCalories ? (
+                  <div className="flex flex-wrap items-baseline gap-3 mt-1">
+                    <span className="text-2xl sm:text-3xl font-extrabold text-white font-mono">
+                      {caloriePlan.recommendedDailyCalories.toLocaleString()} kcal / day
+                    </span>
+                    <span className="text-xs text-gray-400">
+                      (TDEE: {caloriePlan.tdee?.toLocaleString()} kcal · Goal:{' '}
+                      {currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg > 0
+                        ? `-${currentUser.monthlyWeightLossKg} kg/mo`
+                        : 'Maintenance'}
+                      )
+                    </span>
+                  </div>
+                ) : (
+                  <p className="text-xs text-gray-400 mt-1">
+                    Complete {caloriePlan.missingFields.join(', ')} to calculate your daily calorie target.
+                  </p>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={openBiometricsModal}
+                className="px-4 py-2 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-semibold text-gray-200 hover:text-white shrink-0 cursor-pointer"
+              >
+                Edit Biometrics &amp; Activity
+              </button>
+            </div>
+
             {dietPlan ? (
               <div className="bg-[#121215] border border-white/[0.08] p-6 sm:p-8 rounded-lg space-y-8">
                 <div className="border-b border-white/[0.08] pb-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
@@ -1613,7 +2022,49 @@ export default function ClientDashboard() {
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2">
+                {/* Height (Ft & In) + Live BMI Preview */}
+                <div className="p-3 rounded-lg bg-[#16161c] border border-white/[0.06] space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold text-gray-300 uppercase tracking-wider">
+                      Height (Ft &amp; In) for BMI
+                    </span>
+                    {modalLiveBmi && (
+                      <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded-full border ${modalLiveBmi.badgeClass}`}>
+                        BMI {modalLiveBmi.bmi} · {modalLiveBmi.category}
+                      </span>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <label className="block text-[10px] text-gray-400 mb-1">Feet (ft)</label>
+                      <input
+                        type="number"
+                        min={2}
+                        max={8}
+                        step={1}
+                        value={newHeightFt}
+                        onChange={(e) => setNewHeightFt(e.target.value)}
+                        placeholder="e.g. 5"
+                        className="w-full bg-[#18181d] border border-white/[0.1] focus:border-gold px-2.5 py-1.5 rounded text-xs text-white outline-none font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[10px] text-gray-400 mb-1">Inches (in)</label>
+                      <input
+                        type="number"
+                        min={0}
+                        max={11.9}
+                        step={0.5}
+                        value={newHeightIn}
+                        onChange={(e) => setNewHeightIn(e.target.value)}
+                        placeholder="e.g. 9"
+                        className="w-full bg-[#18181d] border border-white/[0.1] focus:border-gold px-2.5 py-1.5 rounded text-xs text-white outline-none font-mono"
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                   <div>
                     <label className="block text-[10px] font-semibold text-gray-300 uppercase mb-1">
                       Waist (in)
@@ -1653,6 +2104,19 @@ export default function ClientDashboard() {
                       className="w-full bg-[#18181d] border border-white/[0.1] focus:border-gold px-2.5 py-1.5 rounded text-xs text-white outline-none font-mono"
                     />
                   </div>
+                  <div>
+                    <label className="block text-[10px] font-semibold text-gray-300 uppercase mb-1">
+                      Neck (in)
+                    </label>
+                    <input
+                      type="number"
+                      step="0.1"
+                      value={newNeck}
+                      onChange={(e) => setNewNeck(e.target.value)}
+                      placeholder="15.5"
+                      className="w-full bg-[#18181d] border border-white/[0.1] focus:border-gold px-2.5 py-1.5 rounded text-xs text-white outline-none font-mono"
+                    />
+                  </div>
                 </div>
 
                 <div>
@@ -1682,6 +2146,199 @@ export default function ClientDashboard() {
                     className="w-1/2 py-2.5 bg-[#D4A359] hover:bg-[#C2934B] text-[#111111] font-semibold text-[13px] sm:text-[14px] uppercase rounded transition-colors"
                   >
                     {measSubmitting ? 'Saving...' : 'Submit Entry'}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
+        {/* ── BIOMETRICS & ACTIVITY PROFILE MODAL (CLIENT SELF-UPDATE) ── */}
+        {bioModalOpen && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setBioModalOpen(false);
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4"
+          >
+            <div className="bg-[#121217] border border-gold/40 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-center justify-between border-b border-white/[0.08] pb-3">
+                <div className="flex items-center gap-2.5">
+                  <div className="w-9 h-9 rounded-xl bg-gold/15 border border-gold/40 flex items-center justify-center text-gold">
+                    <Sliders className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <h3 className="text-sm sm:text-base font-bold text-white">
+                      My Biometrics &amp; Activity Level
+                    </h3>
+                    <p className="text-[11px] text-gray-400">
+                      Update your Gender, Age, Height &amp; Training Schedule for BMI &amp; Daily Calories.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBioModalOpen(false)}
+                  className="text-gray-400 hover:text-white p-1.5 rounded-lg bg-white/5 cursor-pointer"
+                  aria-label="Close biometrics modal"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {bioError && (
+                <div className="p-3 rounded-xl bg-rose-950/60 border border-rose-600/50 text-rose-200 text-xs flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>{bioError}</span>
+                </div>
+              )}
+
+              {bioSuccess && (
+                <div className="p-3 rounded-xl bg-emerald-950/60 border border-emerald-600/50 text-emerald-200 text-xs flex items-center gap-2">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                  <span>{bioSuccess}</span>
+                </div>
+              )}
+
+              <form onSubmit={handleSaveBiometrics} className="space-y-4">
+                <div>
+                  <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1.5">
+                    Gender *
+                  </label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {(['male', 'female'] as Gender[]).map((g) => (
+                      <button
+                        key={g}
+                        type="button"
+                        onClick={() => setBioGender(g)}
+                        className={`py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer min-h-[42px] ${
+                          bioGender === g
+                            ? 'bg-gold text-black border-gold'
+                            : 'bg-[#18181f] text-gray-300 border-white/10 hover:border-white/25'
+                        }`}
+                      >
+                        {g === 'male' ? 'Male' : 'Female'}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
+                      Age *
+                    </label>
+                    <input
+                      type="number"
+                      min={10}
+                      max={120}
+                      required
+                      value={bioAge}
+                      onChange={(e) => setBioAge(e.target.value)}
+                      placeholder="e.g. 28"
+                      className="w-full bg-[#18181f] border border-white/10 focus:border-gold px-3 py-2 rounded-xl text-sm text-white font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
+                      Height (Ft)
+                    </label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={8}
+                      step={1}
+                      value={bioHeightFt}
+                      onChange={(e) => setBioHeightFt(e.target.value)}
+                      placeholder="e.g. 5"
+                      className="w-full bg-[#18181f] border border-white/10 focus:border-gold px-3 py-2 rounded-xl text-sm text-white font-mono outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
+                      Height (In)
+                    </label>
+                    <input
+                      type="number"
+                      min={0}
+                      max={11.9}
+                      step={0.5}
+                      value={bioHeightIn}
+                      onChange={(e) => setBioHeightIn(e.target.value)}
+                      placeholder="e.g. 9"
+                      className="w-full bg-[#18181f] border border-white/10 focus:border-gold px-3 py-2 rounded-xl text-sm text-white font-mono outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
+                      Workout Days / Week
+                    </label>
+                    <select
+                      value={bioWorkoutDays}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        setBioWorkoutDays(v);
+                        if (v !== '' && !bioActivity) {
+                          setBioActivity(suggestActivityLevelFromDays(Number(v)));
+                        }
+                      }}
+                      className="w-full bg-[#18181f] border border-white/10 focus:border-gold px-3 py-2.5 rounded-xl text-xs text-white outline-none min-h-[42px]"
+                    >
+                      <option value="">Select days...</option>
+                      {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
+                        <option key={d} value={String(d)}>
+                          {d} {d === 1 ? 'day' : 'days'} / week
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-bold text-gray-300 uppercase tracking-wider mb-1">
+                      Activity Level
+                    </label>
+                    <select
+                      value={bioActivity}
+                      onChange={(e) => setBioActivity(e.target.value as ActivityLevel)}
+                      className="w-full bg-[#18181f] border border-white/10 focus:border-gold px-3 py-2.5 rounded-xl text-xs text-white outline-none min-h-[42px]"
+                    >
+                      <option value="">Auto from workout days</option>
+                      {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {opt.shortLabel} ({opt.suggestedDays})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.06] text-[11px] text-gray-400">
+                  Monthly Weight Loss Target:{' '}
+                  <strong className="text-amber-300 font-mono">
+                    {currentUser?.monthlyWeightLossKg && currentUser.monthlyWeightLossKg > 0
+                      ? `-${currentUser.monthlyWeightLossKg} kg / month`
+                      : 'Set by Coach Adeesha'}
+                  </strong>
+                </div>
+
+                <div className="flex gap-2.5 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => setBioModalOpen(false)}
+                    className="w-1/2 py-2.5 rounded-xl border border-white/10 text-gray-300 hover:text-white text-xs font-bold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={bioSaving}
+                    className="w-1/2 py-2.5 rounded-xl bg-gold hover:bg-[#C2934B] disabled:opacity-50 text-black text-xs font-extrabold uppercase tracking-wider cursor-pointer"
+                  >
+                    {bioSaving ? 'Saving...' : 'Save Biometrics'}
                   </button>
                 </div>
               </form>

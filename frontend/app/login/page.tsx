@@ -7,6 +7,11 @@ import Image from 'next/image';
 import Navbar from '@/components/Navbar';
 import Footer from '@/components/Footer';
 import { useAuth } from '@/lib/context/auth-context';
+import { ActivityLevel, Gender, User as UserType } from '@/lib/types';
+import {
+  ACTIVITY_LEVEL_OPTIONS,
+  suggestActivityLevelFromDays,
+} from '@/lib/utils/fitness-metrics';
 import {
   Mail,
   Lock,
@@ -31,7 +36,7 @@ function LoginContent() {
   const redirectParam = searchParams.get('redirect');
   const safeRedirect = redirectParam && redirectParam.startsWith('/') && !redirectParam.startsWith('//') ? redirectParam : null;
   const initialTab = searchParams.get('tab') === 'register' ? 'register' : 'login';
-  const { login, register } = useAuth();
+  const { login, register, updateBiometrics } = useAuth();
 
   // Mode: 'login' or 'register'
   const [mode, setMode] = useState<'login' | 'register'>(initialTab);
@@ -52,6 +57,34 @@ function LoginContent() {
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [phone, setPhone] = useState('');
   const [tier, setTier] = useState('sole_1m');
+  const [regGender, setRegGender] = useState<Gender | ''>('');
+  const [regAge, setRegAge] = useState('');
+  const [regHeightFt, setRegHeightFt] = useState('');
+  const [regHeightIn, setRegHeightIn] = useState('');
+
+  // Post-login Biometrics Onboarding Step (when existing client has not yet entered gender or age)
+  const [onboardingUser, setOnboardingUser] = useState<UserType | null>(null);
+  const [obGender, setObGender] = useState<Gender | ''>('');
+  const [obAge, setObAge] = useState('');
+  const [obHeightFt, setObHeightFt] = useState('');
+  const [obHeightIn, setObHeightIn] = useState('');
+  const [obWorkoutDays, setObWorkoutDays] = useState('4');
+  const [obActivity, setObActivity] = useState<ActivityLevel>('moderate');
+  const [obSaving, setObSaving] = useState(false);
+
+  const navigateAfterLogin = (user: UserType) => {
+    if (safeRedirect) {
+      router.push(safeRedirect);
+    } else if (user.role === 'admin') {
+      router.push('/admin');
+    } else if (user.role === 'instructor') {
+      router.push('/instructor');
+    } else if (user.status === 'pending' || !user.tier || user.tier === 'none') {
+      router.push('/pricing?welcome=1');
+    } else {
+      router.push('/client');
+    }
+  };
 
   useEffect(() => {
     if (searchParams.get('tab') === 'register') {
@@ -59,11 +92,11 @@ function LoginContent() {
     }
   }, [searchParams]);
 
-  // Handle Sign In Submission
+  // Handle Sign In Submission (Email or Mobile Number + Password)
   const handleManualLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!email.trim()) {
-      setErrorMsg('Please enter your email address to sign in.');
+      setErrorMsg('Please enter your email address or mobile number to sign in.');
       return;
     }
 
@@ -78,28 +111,67 @@ function LoginContent() {
           localStorage.setItem('musclecraft_remember_email', email.trim());
         }
 
-        // Destination routing: honor safe internal redirect or route by role/status
-        if (safeRedirect) {
-          router.push(safeRedirect);
-        } else if (res.user.role === 'admin') {
-          router.push('/admin');
-        } else if (res.user.role === 'instructor') {
-          router.push('/instructor');
-        } else if (res.user.status === 'pending' || !res.user.tier || res.user.tier === 'none') {
-          router.push('/pricing?welcome=1');
-        } else {
-          router.push('/client');
+        // Prompt client for Gender & Age on login if not yet recorded
+        if (res.user.role === 'client' && (!res.user.gender || !res.user.age)) {
+          setOnboardingUser(res.user);
+          setObGender(res.user.gender || '');
+          setObAge(res.user.age ? String(res.user.age) : '');
+          setObHeightFt(res.user.heightFt ? String(res.user.heightFt) : '');
+          setObHeightIn(res.user.heightIn !== undefined ? String(res.user.heightIn) : '');
+          setObWorkoutDays(res.user.workoutDaysPerWeek !== undefined ? String(res.user.workoutDaysPerWeek) : '4');
+          setObActivity(res.user.activityLevel || 'moderate');
+          setLoading(false);
+          return;
         }
+
+        navigateAfterLogin(res.user);
       } else {
         setErrorMsg(
           res.error ||
-            'Could not sign in with these credentials. Please check your email and password.'
+            'Could not sign in with these credentials. Please check your email/mobile number and password.'
         );
         setLoading(false);
       }
     } catch (err: any) {
       setErrorMsg(err.message || 'An unexpected error occurred during sign in.');
       setLoading(false);
+    }
+  };
+
+  const handleSaveOnboarding = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onboardingUser) return;
+    setErrorMsg('');
+
+    if (!obGender) {
+      setErrorMsg('Please select your gender (Male or Female).');
+      return;
+    }
+    const ageNum = parseInt(obAge, 10);
+    if (!obAge || Number.isNaN(ageNum) || ageNum < 10 || ageNum > 120) {
+      setErrorMsg('Please enter a valid age (number between 10 and 120).');
+      return;
+    }
+
+    setObSaving(true);
+    try {
+      const res = await updateBiometrics({
+        gender: obGender,
+        age: ageNum,
+        heightFt: obHeightFt !== '' ? Number(obHeightFt) : undefined,
+        heightIn: obHeightIn !== '' ? Number(obHeightIn) : obHeightFt !== '' ? 0 : undefined,
+        workoutDaysPerWeek: obWorkoutDays !== '' ? Number(obWorkoutDays) : undefined,
+        activityLevel: obActivity,
+      });
+      if (!res.success) {
+        setErrorMsg(res.error || 'Could not save your details. Please try again.');
+        setObSaving(false);
+        return;
+      }
+      navigateAfterLogin(res.user || onboardingUser);
+    } catch (err: any) {
+      setErrorMsg(err.message || 'Failed to save your details.');
+      setObSaving(false);
     }
   };
 
@@ -116,6 +188,17 @@ function LoginContent() {
 
     if (!email.trim() || !email.includes('@')) {
       setErrorMsg('Please enter a valid email address.');
+      return;
+    }
+
+    if (!regGender) {
+      setErrorMsg('Please select your gender (Male or Female).');
+      return;
+    }
+
+    const parsedAge = parseInt(regAge, 10);
+    if (!regAge || Number.isNaN(parsedAge) || parsedAge < 10 || parsedAge > 120) {
+      setErrorMsg('Please enter your age (a valid number between 10 and 120).');
       return;
     }
 
@@ -138,6 +221,10 @@ function LoginContent() {
         password: password,
         phone: phone.trim() || undefined,
         tier: tier,
+        gender: regGender,
+        age: parsedAge,
+        heightFt: regHeightFt !== '' ? Number(regHeightFt) : undefined,
+        heightIn: regHeightIn !== '' ? Number(regHeightIn) : regHeightFt !== '' ? 0 : undefined,
       });
 
       if (res.success && res.user) {
@@ -264,9 +351,153 @@ function LoginContent() {
       )}
 
       {/* ───────────────────────────────────────────────────────────
-          MODE 1: SIGN IN FORM
+          POST-LOGIN BIOMETRICS ONBOARDING (Gender & Age required on first login)
           ─────────────────────────────────────────────────────────── */}
-      {mode === 'login' ? (
+      {onboardingUser ? (
+        <form
+          onSubmit={handleSaveOnboarding}
+          className="bg-[#101014] border border-crimson-600/40 p-6 sm:p-7 rounded-2xl shadow-2xl space-y-5 backdrop-blur-xl animate-in fade-in duration-200"
+        >
+          <div className="border-b border-white/[0.08] pb-3">
+            <span className="text-[10px] font-mono uppercase tracking-widest text-amber-400 font-bold">
+              Quick Profile Setup · {onboardingUser.name}
+            </span>
+            <h2 className="text-lg font-bold text-white mt-1">
+              Complete Your Athlete Biometrics
+            </h2>
+            <p className="text-xs text-gray-400 mt-1">
+              Used to calculate your accurate BMI and daily calorie target in your portal. You can update these anytime.
+            </p>
+          </div>
+
+          {errorMsg && (
+            <div className="p-3 bg-red-950/70 border border-red-800/80 text-red-200 text-xs rounded-xl flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 text-red-400 shrink-0 mt-0.5" />
+              <span>{errorMsg}</span>
+            </div>
+          )}
+
+          {/* Gender */}
+          <div>
+            <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+              Gender *
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              {(['male', 'female'] as Gender[]).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => setObGender(g)}
+                  className={`py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer min-h-[44px] ${
+                    obGender === g
+                      ? 'bg-crimson-600 border-crimson-500 text-white shadow-crimson-glow'
+                      : 'bg-[#16161b] border-white/[0.1] text-gray-300 hover:border-white/25'
+                  }`}
+                >
+                  {g === 'male' ? 'Male' : 'Female'}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Age & Height */}
+          <div className="grid grid-cols-3 gap-2.5">
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Age *
+              </label>
+              <input
+                type="number"
+                required
+                min={10}
+                max={120}
+                value={obAge}
+                onChange={(e) => setObAge(e.target.value)}
+                placeholder="e.g. 28"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3 py-2.5 rounded-xl text-sm text-white font-mono outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Height (Ft)
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={8}
+                step={1}
+                value={obHeightFt}
+                onChange={(e) => setObHeightFt(e.target.value)}
+                placeholder="5"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3 py-2.5 rounded-xl text-sm text-white font-mono outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Height (In)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={11.9}
+                step={0.5}
+                value={obHeightIn}
+                onChange={(e) => setObHeightIn(e.target.value)}
+                placeholder="9"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3 py-2.5 rounded-xl text-sm text-white font-mono outline-none"
+              />
+            </div>
+          </div>
+
+          {/* Workout Days & Activity Level */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Workout Days / Week
+              </label>
+              <select
+                value={obWorkoutDays}
+                onChange={(e) => {
+                  setObWorkoutDays(e.target.value);
+                  setObActivity(suggestActivityLevelFromDays(Number(e.target.value)));
+                }}
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3 py-2.5 rounded-xl text-xs text-white outline-none min-h-[42px]"
+              >
+                {[0, 1, 2, 3, 4, 5, 6, 7].map((d) => (
+                  <option key={d} value={String(d)}>
+                    {d} {d === 1 ? 'day' : 'days'} / week
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Activity Level
+              </label>
+              <select
+                value={obActivity}
+                onChange={(e) => setObActivity(e.target.value as ActivityLevel)}
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3 py-2.5 rounded-xl text-xs text-white outline-none min-h-[42px]"
+              >
+                {ACTIVITY_LEVEL_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.shortLabel} ({opt.suggestedDays})
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <button
+            type="submit"
+            disabled={obSaving}
+            className="w-full py-3.5 bg-crimson-600 hover:bg-crimson-500 disabled:opacity-50 text-white font-bold text-xs uppercase tracking-wider rounded-xl transition-all shadow-lg flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>{obSaving ? 'Saving Profile...' : 'Save & Continue to Portal'}</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </form>
+      ) : mode === 'login' ? (
         <form
           onSubmit={handleManualLogin}
           className="bg-[#101014] border border-white/[0.08] p-6 sm:p-7 rounded-2xl shadow-2xl space-y-5 backdrop-blur-xl"
@@ -278,22 +509,22 @@ function LoginContent() {
             </div>
           )}
 
-          {/* Email Field */}
+          {/* Email or Mobile Number Field */}
           <div>
             <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
-              Email Address
+              Email Address or Mobile Number
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
                 <Mail className="w-4 h-4" />
               </div>
               <input
-                type="email"
+                type="text"
                 required
-                autoComplete="email"
+                autoComplete="username"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="athlete@musclecraft.lk"
+                placeholder="athlete@musclecraft.lk or 077 123 4567"
                 className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 pl-10 pr-4 py-2.5 rounded-xl text-sm text-white placeholder-gray-500 outline-none transition-colors"
               />
             </div>
@@ -456,7 +687,7 @@ function LoginContent() {
           {/* Phone / WhatsApp Number */}
           <div>
             <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
-              Phone / WhatsApp Number (Optional)
+              Mobile / WhatsApp Number (Can also be used to Sign In)
             </label>
             <div className="relative">
               <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-gray-400">
@@ -469,6 +700,80 @@ function LoginContent() {
                 onChange={(e) => setPhone(e.target.value)}
                 placeholder="+94 77 123 4567"
                 className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 pl-10 pr-4 py-2.5 rounded-xl text-sm text-white placeholder-gray-500 outline-none transition-colors"
+              />
+            </div>
+          </div>
+
+          {/* Gender & Age */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Gender *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['male', 'female'] as Gender[]).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setRegGender(g)}
+                    className={`py-2.5 rounded-xl text-xs font-bold uppercase tracking-wider border transition-all cursor-pointer min-h-[42px] ${
+                      regGender === g
+                        ? 'bg-crimson-600 border-crimson-500 text-white'
+                        : 'bg-[#16161b] border-white/[0.1] text-gray-300 hover:border-white/25'
+                    }`}
+                  >
+                    {g === 'male' ? 'Male' : 'Female'}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div>
+              <label className="block text-xs font-semibold text-gray-300 uppercase tracking-wider mb-1.5">
+                Age *
+              </label>
+              <input
+                type="number"
+                required
+                min={10}
+                max={120}
+                value={regAge}
+                onChange={(e) => setRegAge(e.target.value)}
+                placeholder="e.g. 28"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3.5 py-2.5 rounded-xl text-sm text-white font-mono placeholder-gray-500 outline-none transition-colors min-h-[42px]"
+              />
+            </div>
+          </div>
+
+          {/* Optional Height (Ft & In) */}
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                Height — Feet (Optional)
+              </label>
+              <input
+                type="number"
+                min={2}
+                max={8}
+                step={1}
+                value={regHeightFt}
+                onChange={(e) => setRegHeightFt(e.target.value)}
+                placeholder="e.g. 5"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3.5 py-2 rounded-xl text-xs text-white font-mono placeholder-gray-500 outline-none"
+              />
+            </div>
+            <div>
+              <label className="block text-[11px] font-semibold text-gray-400 uppercase tracking-wider mb-1">
+                Height — Inches (Optional)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={11.9}
+                step={0.5}
+                value={regHeightIn}
+                onChange={(e) => setRegHeightIn(e.target.value)}
+                placeholder="e.g. 9"
+                className="w-full bg-[#16161b] border border-white/[0.1] focus:border-crimson-500 px-3.5 py-2 rounded-xl text-xs text-white font-mono placeholder-gray-500 outline-none"
               />
             </div>
           </div>

@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { AuthService } from '@/lib/services/auth-service';
-import { supabaseServer, isServerSupabaseConfigured } from '@/lib/supabase/server';
+import {
+  supabaseServer,
+  isServerSupabaseConfigured,
+  persistUserBiometrics,
+} from '@/lib/supabase/server';
 import { SmsService } from '@/lib/services/sms-service';
 import { EmailService } from '@/lib/services/email-service';
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
@@ -16,7 +20,46 @@ export async function POST(req: NextRequest) {
       );
     }
     const body = await req.json();
-    const { name, email, password, phone, tier, packageName, packageType } = body;
+    const {
+      name,
+      email,
+      password,
+      phone,
+      tier,
+      packageName,
+      packageType,
+      gender,
+      age,
+      heightFt,
+      heightIn,
+      activityLevel,
+      workoutDaysPerWeek,
+    } = body;
+
+    const cleanGender = gender === 'male' || gender === 'female' ? gender : undefined;
+    const cleanAge =
+      age !== undefined && age !== null && age !== '' && !Number.isNaN(Number(age))
+        ? Math.min(120, Math.max(10, Math.round(Number(age))))
+        : undefined;
+    const cleanHeightFt =
+      heightFt !== undefined && heightFt !== null && heightFt !== '' && !Number.isNaN(Number(heightFt))
+        ? Math.min(8, Math.max(2, Math.floor(Number(heightFt))))
+        : undefined;
+    const cleanHeightIn =
+      heightIn !== undefined && heightIn !== null && heightIn !== '' && !Number.isNaN(Number(heightIn))
+        ? Math.min(11.9, Math.max(0, Number(heightIn)))
+        : undefined;
+    const cleanActivity =
+      ['sedentary', 'light', 'moderate', 'very_active', 'extra_active'].includes(activityLevel)
+        ? activityLevel
+        : undefined;
+    const cleanWorkoutDays =
+      workoutDaysPerWeek !== undefined &&
+      workoutDaysPerWeek !== null &&
+      workoutDaysPerWeek !== '' &&
+      !Number.isNaN(Number(workoutDaysPerWeek))
+        ? Math.min(7, Math.max(0, Math.round(Number(workoutDaysPerWeek))))
+        : undefined;
 
     // 1. Input Validation
     if (!name || typeof name !== 'string' || name.trim().length < 2) {
@@ -61,6 +104,12 @@ export async function POST(req: NextRequest) {
             role: 'client',
             phone: phone || null,
             tier: selectedTier,
+            ...(cleanGender ? { gender: cleanGender } : {}),
+            ...(cleanAge !== undefined ? { age: cleanAge } : {}),
+            ...(cleanHeightFt !== undefined ? { heightFt: cleanHeightFt } : {}),
+            ...(cleanHeightIn !== undefined ? { heightIn: cleanHeightIn } : {}),
+            ...(cleanActivity ? { activityLevel: cleanActivity } : {}),
+            ...(cleanWorkoutDays !== undefined ? { workoutDaysPerWeek: cleanWorkoutDays } : {}),
           },
         });
 
@@ -110,6 +159,16 @@ export async function POST(req: NextRequest) {
           .maybeSingle();
 
         if (!profileError && profileData) {
+          // Persist biometrics to native columns (when present) + auth metadata
+          await persistUserBiometrics(String(profileData.id), cleanEmail, {
+            gender: cleanGender,
+            age: cleanAge,
+            heightFt: cleanHeightFt,
+            heightIn: cleanHeightIn,
+            activityLevel: cleanActivity,
+            workoutDaysPerWeek: cleanWorkoutDays,
+          });
+
           registeredUser = {
             id: String(profileData.id),
             email: profileData.email,
@@ -124,6 +183,12 @@ export async function POST(req: NextRequest) {
             membershipExpiresAt: profileData.membership_expires_at || undefined,
             joinedAt: profileData.joined_at,
             phone: profileData.phone,
+            gender: cleanGender,
+            age: cleanAge,
+            heightFt: cleanHeightFt,
+            heightIn: cleanHeightIn,
+            activityLevel: cleanActivity,
+            workoutDaysPerWeek: cleanWorkoutDays,
           };
         }
       } catch (err: any) {
@@ -143,6 +208,12 @@ export async function POST(req: NextRequest) {
         packageName: 'No Active Package (Purchase Required)',
         packageType: packageType || 'sole',
         status: 'pending',
+        gender: cleanGender,
+        age: cleanAge,
+        heightFt: cleanHeightFt,
+        heightIn: cleanHeightIn,
+        activityLevel: cleanActivity,
+        workoutDaysPerWeek: cleanWorkoutDays,
       });
       if (!registeredUser) {
         registeredUser = localUser;

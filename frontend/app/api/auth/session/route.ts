@@ -6,6 +6,7 @@ import {
   getSessionUser,
   enforceAndSyncUserStatus,
   findAuthUserByEmail,
+  findProfileByPhone,
   verifySupabaseCredentials,
 } from '@/lib/supabase/server';
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
@@ -39,7 +40,7 @@ export async function POST(req: NextRequest) {
       );
     }
     const body = await req.json();
-    const { email, password, personaId } = body;
+    const { email, identifier, password, personaId } = body;
 
     if (personaId) {
       return NextResponse.json(
@@ -48,18 +49,41 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!email || typeof email !== 'string' || !password || typeof password !== 'string' || password.length === 0) {
+    const rawInput = typeof identifier === 'string' && identifier.trim() ? identifier : email;
+
+    if (!rawInput || typeof rawInput !== 'string' || !password || typeof password !== 'string' || password.length === 0) {
       return NextResponse.json(
-        { error: 'Email and password are required.' },
+        { error: 'Email or mobile number and password are required.' },
         { status: 400 }
       );
     }
 
-    const rawCleanEmail = email.toLowerCase().trim();
-    const targetEmail =
-      ADMIN_ALIASES.has(rawCleanEmail) || rawCleanEmail.startsWith('admin@')
-        ? 'musclecraftlk@gmail.com'
-        : rawCleanEmail;
+    const rawCleanInput = rawInput.trim();
+    const lowerCleanInput = rawCleanInput.toLowerCase();
+    let targetEmail = lowerCleanInput;
+
+    if (ADMIN_ALIASES.has(lowerCleanInput) || lowerCleanInput.startsWith('admin@')) {
+      targetEmail = 'musclecraftlk@gmail.com';
+    } else if (!rawCleanInput.includes('@')) {
+      // Mobile number login path: resolve phone number to the member's canonical email
+      const { profile: phoneProfile, ambiguousCount } = await findProfileByPhone(rawCleanInput);
+      if (ambiguousCount > 1) {
+        return NextResponse.json(
+          {
+            error:
+              'Multiple accounts are registered with this mobile number. Please sign in using your email address instead.',
+          },
+          { status: 409 }
+        );
+      }
+      if (!phoneProfile?.email) {
+        return NextResponse.json(
+          { error: 'Invalid mobile number or password.' },
+          { status: 401 }
+        );
+      }
+      targetEmail = phoneProfile.email.toLowerCase().trim();
+    }
 
     let user = null;
 
