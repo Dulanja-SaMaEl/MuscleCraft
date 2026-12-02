@@ -1,17 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AuthService } from '@/lib/services/auth-service';
+import { resolveServerUser } from '@/lib/supabase/server';
 import { getR2StorageStats } from '@/lib/storage/cloudflare-r2';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-export async function GET(req: NextRequest) {
+export async function GET(_req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
-    const caller = userId ? AuthService.getCurrentUser(userId) : null;
+    const caller = await resolveServerUser();
 
-    if (caller && caller.role !== 'admin' && caller.role !== 'instructor') {
+    if (!caller || caller.id === 'anon_client' || (caller.role !== 'admin' && caller.role !== 'instructor')) {
       return NextResponse.json(
         { error: 'Forbidden: Storage telemetry is restricted to coaches and administrators.' },
         { status: 403 }

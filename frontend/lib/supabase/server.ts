@@ -1,7 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
+import { cookies } from 'next/headers';
 import { db } from '@/lib/db/mock-db';
 import { ActivityLevel, Gender, User } from '@/lib/types';
 import { normalizePhoneKey, phonesMatch } from '@/lib/utils/fitness-metrics';
+import { SESSION_COOKIE_NAME, verifySessionToken } from '@/lib/security/session-cookie';
 
 // Robust normalization for environment variables in hosted environments (Vercel, Railway, Node, etc.)
 function cleanEnv(val: string | undefined): string {
@@ -655,20 +657,27 @@ export async function enforceAndSyncUserStatus(user: User | null): Promise<User 
 }
 
 /**
- * Resolves the caller from Supabase profiles or local AuthService,
- * failing closed to least privilege (never escalating unknown callers to admin).
+ * Resolves the authenticated caller strictly from the cryptographically signed HttpOnly
+ * `mc_session` cookie (never trusting spoofable `?userId=` or `?adminId=` query params).
+ * Always fails closed to least privilege (`anon_client`, `role: 'client'`, `status: 'pending'`).
  */
-export async function resolveServerUser(userId?: string | null): Promise<User> {
-  if (userId && userId.trim()) {
-    const clean = userId.trim();
-    const resolved = await getSessionUser(clean);
-    if (resolved) {
-      return (await enforceAndSyncUserStatus(resolved)) || resolved;
+export async function resolveServerUser(_legacyUserId?: string | null): Promise<User> {
+  try {
+    const cookieStore = cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    const session = await verifySessionToken(token);
+    if (session?.uid) {
+      const resolved = await getSessionUser(session.uid);
+      if (resolved) {
+        return (await enforceAndSyncUserStatus(resolved)) || resolved;
+      }
     }
+  } catch {
+    // Outside request scope or invalid cookie — fail closed
   }
 
   return {
-    id: userId?.trim() || 'anon_client',
+    id: 'anon_client',
     email: '',
     name: '',
     role: 'client',

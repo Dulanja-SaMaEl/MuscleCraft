@@ -8,6 +8,7 @@ import {
 import { SmsService } from '@/lib/services/sms-service';
 import { EmailService } from '@/lib/services/email-service';
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
+import { setSessionCookie } from '@/lib/security/session-cookie';
 
 export async function POST(req: NextRequest) {
   try {
@@ -250,7 +251,7 @@ export async function POST(req: NextRequest) {
       console.warn('Welcome Email dispatch warning:', emailErr);
     }
 
-    return NextResponse.json(
+    const res = NextResponse.json(
       {
         success: true,
         requiresPurchase: true,
@@ -260,6 +261,14 @@ export async function POST(req: NextRequest) {
       },
       { status: 201 }
     );
+    if (registeredUser?.id) {
+      await setSessionCookie(res, {
+        id: registeredUser.id,
+        role: registeredUser.role || 'client',
+        email: registeredUser.email || cleanEmail,
+      });
+    }
+    return res;
   } catch (err: any) {
     return NextResponse.json(
       { error: err.message || 'Server error while processing registration.' },

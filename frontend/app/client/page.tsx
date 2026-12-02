@@ -1613,7 +1613,9 @@ export default function ClientDashboard() {
                     <span className="text-xl sm:text-2xl font-extrabold text-gold font-mono mt-1 block">
                       {dietPlan.proteinG}g
                     </span>
-                    <span className="text-[10px] text-gray-400">780 kcal (29%)</span>
+                    <span className="text-[10px] text-gray-400">
+                      {dietPlan.proteinG * 4} kcal ({dietPlan.dailyCalories > 0 ? Math.round(((dietPlan.proteinG * 4) / dietPlan.dailyCalories) * 100) : 0}%)
+                    </span>
                   </div>
 
                   <div className="bg-[#18181d] p-4 rounded border border-white/[0.06] text-center">
@@ -1621,7 +1623,9 @@ export default function ClientDashboard() {
                     <span className="text-xl sm:text-2xl font-extrabold text-blue-400 font-mono mt-1 block">
                       {dietPlan.carbsG}g
                     </span>
-                    <span className="text-[10px] text-gray-400">1120 kcal (42%)</span>
+                    <span className="text-[10px] text-gray-400">
+                      {dietPlan.carbsG * 4} kcal ({dietPlan.dailyCalories > 0 ? Math.round(((dietPlan.carbsG * 4) / dietPlan.dailyCalories) * 100) : 0}%)
+                    </span>
                   </div>
 
                   <div className="bg-[#18181d] p-4 rounded border border-white/[0.06] text-center">
@@ -1629,7 +1633,9 @@ export default function ClientDashboard() {
                     <span className="text-xl sm:text-2xl font-extrabold text-amber-400 font-mono mt-1 block">
                       {dietPlan.fatsG}g
                     </span>
-                    <span className="text-[10px] text-gray-400">585 kcal (22%)</span>
+                    <span className="text-[10px] text-gray-400">
+                      {dietPlan.fatsG * 9} kcal ({dietPlan.dailyCalories > 0 ? Math.round(((dietPlan.fatsG * 9) / dietPlan.dailyCalories) * 100) : 0}%)
+                    </span>
                   </div>
 
                   <div className="bg-[#18181d] p-4 rounded border border-white/[0.06] text-center col-span-2 sm:col-span-1">

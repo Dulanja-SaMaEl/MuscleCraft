@@ -4,19 +4,18 @@ import { ScheduleAppointmentSchema } from '@/lib/validation';
 import {
   supabaseServer,
   isServerSupabaseConfigured,
-  getSessionUser,
-  enforceAndSyncUserStatus,
+  resolveServerUser,
   isClientPortalActive,
 } from '@/lib/supabase/server';
 
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
+
 export async function GET(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
-    const rawCaller = await getSessionUser(userId);
-    const caller = rawCaller ? await enforceAndSyncUserStatus(rawCaller) : null;
+    const caller = await resolveServerUser();
 
-    if (!caller) {
+    if (!caller || caller.id === 'anon_client' || !caller.email) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
 
@@ -70,12 +69,13 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
-    const caller = await getSessionUser(userId);
+    const caller = await resolveServerUser();
 
-    if (!caller) {
+    if (!caller || caller.id === 'anon_client' || !caller.email) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (caller.role !== 'admin' && caller.role !== 'instructor') {
+      return NextResponse.json({ error: 'Forbidden: Only coaches and administrators can schedule sessions.' }, { status: 403 });
     }
 
     const body = await req.json();
@@ -99,7 +99,7 @@ export async function POST(req: NextRequest) {
           type: validated.type,
           instructor_id: validated.instructorId,
           client_id: validated.clientId,
-          client_name: caller.role === 'client' ? caller.name : undefined,
+          client_name: undefined,
           scheduled_at: validated.scheduledAt,
           duration_minutes: validated.durationMinutes,
           meeting_link: validated.meetingLink,

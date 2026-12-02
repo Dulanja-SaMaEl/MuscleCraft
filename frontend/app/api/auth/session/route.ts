@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { unstable_noStore as noStore } from 'next/cache';
 import { AuthService } from '@/lib/services/auth-service';
 import {
   supabaseServer,
@@ -10,23 +11,58 @@ import {
   verifySupabaseCredentials,
 } from '@/lib/supabase/server';
 import { checkRateLimit, getClientIp } from '@/lib/security/rate-limit';
+import {
+  clearSessionCookie,
+  getSessionFromRequest,
+  setSessionCookie,
+} from '@/lib/security/session-cookie';
+
+export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 const ADMIN_ALIASES = new Set(['admin', 'owner', 'adeesha', 'coach', 'owner@musclecraft.lk']);
 
 export async function GET(req: NextRequest) {
-  const { searchParams } = new URL(req.url);
-  const userId = searchParams.get('userId');
+  noStore();
+  // Strictly resolve current session from the signed HttpOnly cookie only
+  const session = await getSessionFromRequest(req);
+  let user = session?.uid ? await getSessionUser(session.uid) : null;
 
-  let user = userId ? await getSessionUser(userId) : null;
   if (user) {
     user = await enforceAndSyncUserStatus(user);
+    // Immediately invalidate session if account was suspended/banned
+    if (user && user.status === 'suspended') {
+      const res = NextResponse.json({
+        user: null,
+        availablePersonas: [],
+        source: isServerSupabaseConfigured ? 'supabase' : 'mock',
+      });
+      clearSessionCookie(res);
+      return res;
+    }
   }
 
-  return NextResponse.json({
+  const res = NextResponse.json({
     user,
     availablePersonas: [],
     source: isServerSupabaseConfigured ? 'supabase' : 'mock',
   });
+
+  // Refresh signed cookie if user's role changed in DB (e.g., promoted/demoted)
+  if (user && session && user.role !== session.role) {
+    await setSessionCookie(res, { id: user.id, role: user.role, email: user.email });
+  } else if (!user && session) {
+    clearSessionCookie(res);
+  }
+
+  return res;
+}
+
+export async function DELETE() {
+  noStore();
+  const res = NextResponse.json({ success: true });
+  clearSessionCookie(res);
+  return res;
 }
 
 export async function POST(req: NextRequest) {
@@ -150,8 +186,15 @@ export async function POST(req: NextRequest) {
 
     user = await enforceAndSyncUserStatus(user);
 
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Invalid credentials.' },
+        { status: 401 }
+      );
+    }
+
     // Block banned/suspended users immediately at authentication boundary
-    if (user && user.status === 'suspended') {
+    if (user.status === 'suspended') {
       return NextResponse.json(
         {
           error: 'Your MuscleCraft account has been suspended/banned by the administrator. Please contact Coach Adeesha for assistance.',
@@ -161,7 +204,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    return NextResponse.json({ success: true, user, source: isServerSupabaseConfigured ? 'supabase' : 'mock' });
+    const res = NextResponse.json({
+      success: true,
+      user,
+      source: isServerSupabaseConfigured ? 'supabase' : 'mock',
+    });
+    await setSessionCookie(res, { id: user.id, role: user.role, email: user.email });
+    return res;
   } catch (error: any) {
     return NextResponse.json({ error: error.message || 'Authentication error' }, { status: 500 });
   }

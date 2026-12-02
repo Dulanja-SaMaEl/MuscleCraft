@@ -24,7 +24,7 @@ import { User, BodyMeasurement, Appointment, ExerciseVideo } from '@/lib/types';
 
 export default function InstructorWorkspace() {
   const router = useRouter();
-  const { currentUser, logout } = useAuth();
+  const { currentUser, loading: authLoading, logout } = useAuth();
 
   const handleLogout = () => {
     logout();
@@ -63,29 +63,39 @@ export default function InstructorWorkspace() {
   const [dietSaved, setDietSaved] = useState(false);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!currentUser) {
+      router.replace('/login?redirect=/instructor');
+      return;
+    }
+    if (currentUser.role !== 'admin' && currentUser.role !== 'instructor') {
+      router.replace('/client');
+      return;
+    }
     loadInstructorData();
-  }, [currentUser]);
+  }, [currentUser, authLoading]);
 
   const loadInstructorData = async () => {
+    if (!currentUser) return;
     try {
-      // Load all members to find assigned clients
-      const res = await fetch('/api/admin/members?adminId=usr_admin_1');
+      // Load members using authenticated session cookie
+      const res = await fetch('/api/admin/members');
       if (res.ok) {
         const d = await res.json();
         const assigned = (d.members || []).filter(
-          (m: User) => m.role === 'client' && m.assignedInstructorId === (currentUser?.id || 'usr_inst_1')
+          (m: User) => m.role === 'client' && m.assignedInstructorId === currentUser.id
         );
-        // If none assigned in mock, show 90-day clients
-        const clientList = assigned.length > 0 ? assigned : (d.members || []).filter((m: User) => m.tier === 'coaching_90');
+        const clientList = assigned.length > 0 ? assigned : (d.members || []).filter((m: User) => m.role === 'client');
         setClients(clientList);
         if (clientList.length > 0 && !selectedClient) {
           setSelectedClient(clientList[0]);
+          setDietClientTarget(clientList[0].id);
           loadMeasurementsForClient(clientList[0].id);
         }
       }
 
       // Load appointments
-      const aptRes = await fetch(`/api/appointments?userId=${currentUser?.id || 'usr_inst_1'}`);
+      const aptRes = await fetch('/api/appointments');
       if (aptRes.ok) {
         const d = await aptRes.json();
         setAppointments(d.appointments || []);
@@ -97,7 +107,7 @@ export default function InstructorWorkspace() {
 
   const loadMeasurementsForClient = async (clientId: string) => {
     try {
-      const res = await fetch(`/api/measurements?userId=${currentUser?.id || 'usr_inst_1'}&clientId=${clientId}`);
+      const res = await fetch(`/api/measurements?clientId=${encodeURIComponent(clientId)}`);
       if (res.ok) {
         const d = await res.json();
         setClientMeasurements(d.measurements || []);
@@ -193,6 +203,20 @@ export default function InstructorWorkspace() {
       console.error('Failed to save diet plan:', err);
     }
   };
+
+  // Defense-in-depth: never render Coach workspace before role is verified
+  if (authLoading || !currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'instructor')) {
+    return (
+      <div className="min-h-screen bg-[#080809] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-2 border-crimson-600/30 border-t-crimson-500 rounded-full animate-spin mx-auto" />
+          <p className="text-xs font-mono uppercase tracking-widest text-gray-500">
+            Verifying Coach Session...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="flex flex-col min-h-screen bg-[#080809]">

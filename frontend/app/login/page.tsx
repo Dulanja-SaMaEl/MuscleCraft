@@ -73,7 +73,12 @@ function LoginContent() {
   const [obSaving, setObSaving] = useState(false);
 
   const navigateAfterLogin = (user: UserType) => {
-    if (safeRedirect) {
+    const canUseRedirect =
+      Boolean(safeRedirect) &&
+      !(safeRedirect!.startsWith('/admin') && user.role !== 'admin') &&
+      !(safeRedirect!.startsWith('/instructor') && user.role !== 'admin' && user.role !== 'instructor');
+
+    if (canUseRedirect && safeRedirect) {
       router.push(safeRedirect);
     } else if (user.role === 'admin') {
       router.push('/admin');

@@ -269,6 +269,10 @@ const BodyAnalyticsTab = dynamic(() => import('@/components/admin/BodyAnalyticsT
   loading: () => <TabLoadingState name="Client Analytics & Care" />,
   ssr: false,
 });
+const DietPlansTab = dynamic(() => import('@/components/admin/DietPlansTab'), {
+  loading: () => <TabLoadingState name="Diet & Nutrition Plans" />,
+  ssr: false,
+});
 const VideosVaultTab = dynamic(() => import('@/components/admin/VideosVaultTab'), {
   loading: () => <TabLoadingState name="Session Videos Vault" />,
   ssr: false,
@@ -314,6 +318,7 @@ export default function AdminDashboard() {
     | 'payments'
     | 'members'
     | 'analytics_submissions'
+    | 'diet_plans'
     | 'videos'
     | 'broadcast'
     | 'packages'
@@ -384,6 +389,7 @@ export default function AdminDashboard() {
           'payments',
           'members',
           'analytics_submissions',
+          'diet_plans',
           'videos',
           'broadcast',
           'packages',
@@ -493,8 +499,12 @@ export default function AdminDashboard() {
 
   useEffect(() => {
     if (authLoading) return;
-    if (!currentUser || (currentUser.role !== 'admin' && currentUser.role !== 'instructor')) {
-      router.replace('/login');
+    if (!currentUser) {
+      router.replace('/login?redirect=/admin');
+      return;
+    }
+    if (currentUser.role !== 'admin') {
+      router.replace(currentUser.role === 'instructor' ? '/instructor' : '/client');
       return;
     }
     loadAdminData();
@@ -1150,6 +1160,11 @@ export default function AdminDashboard() {
       badge: pendingReviewsCount > 0 ? `${pendingReviewsCount} Due` : null,
     },
     {
+      id: 'diet_plans',
+      label: 'Diet & Nutrition Plans',
+      icon: Utensils,
+    },
+    {
       id: 'videos',
       label: 'Session Videos Vault',
       icon: Video,
@@ -1164,6 +1179,20 @@ export default function AdminDashboard() {
 
   const currentNavItem =
     navigationItems.find((item) => item.id === activeTab) || navigationItems[0];
+
+  // Defense-in-depth: NEVER render a single pixel of the Admin UI until role === 'admin' is verified
+  if (authLoading || !currentUser || currentUser.role !== 'admin') {
+    return (
+      <div className="min-h-screen bg-[#070709] flex items-center justify-center p-6">
+        <div className="text-center space-y-3">
+          <div className="w-10 h-10 border-2 border-crimson-600/30 border-t-crimson-500 rounded-full animate-spin mx-auto" />
+          <p className="text-xs font-mono uppercase tracking-widest text-gray-500">
+            Verifying Administrator Session...
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[#070709] text-gray-100 flex flex-col md:flex-row antialiased selection:bg-crimson-600 selection:text-white">
@@ -1285,7 +1314,7 @@ export default function AdminDashboard() {
                 {(currentUser?.name || 'Adeesha Kumarasingha').replace(/\s*\(.*?\)\s*/g, '')}
               </span>
               <span className="text-[10px] text-gray-400 block truncate leading-tight">
-                {currentUser?.role === 'instructor' ? 'Senior Coach' : 'Founder & Head Coach'}
+                Founder &amp; Head Coach
               </span>
             </div>
           </div>
@@ -2704,6 +2733,18 @@ export default function AdminDashboard() {
                 });
                 await loadAdminData();
               }}
+            />
+          )}
+
+          {/* ───────────────────────────────────────────────────────────
+              TAB: DIET & NUTRITION PLANS MANAGER
+              ─────────────────────────────────────────────────────────── */}
+          {activeTab === 'diet_plans' && (
+            <DietPlansTab
+              members={members}
+              measurements={allClientMeasurements}
+              isLoading={isLoadingData}
+              onNotify={(type, text) => setActionMessage({ type, text })}
             />
           )}
 

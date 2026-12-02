@@ -16,7 +16,7 @@ export async function GET(req: NextRequest) {
   const isStaff = requestingUser.role === 'admin' || requestingUser.role === 'instructor';
 
   // Fail closed for unauthenticated / banned requests
-  if (!isStaff && (!userId || requestingUser.id === 'anon_client')) {
+  if (!isStaff && requestingUser.id === 'anon_client') {
     return NextResponse.json({ error: 'Unauthorized: Sign in to view your transfer records.' }, { status: 401 });
   }
 
@@ -75,7 +75,7 @@ export async function POST(req: NextRequest) {
     const userId = searchParams.get('userId');
     const user = await resolveServerUser(userId);
 
-    if (!userId || user.id === 'anon_client') {
+    if (user.id === 'anon_client') {
       return NextResponse.json(
         { error: 'Please register or sign in before submitting a bank transfer.' },
         { status: 401 }

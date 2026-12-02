@@ -41,18 +41,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [availablePersonas, setAvailablePersonas] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Initialize with persisted persona or default to 90-day coaching client Marcus Vance
+  // Initialize strictly from server-verified HttpOnly session cookie
   const loadSession = async () => {
     try {
-      const storedId =
-        typeof window !== 'undefined'
-          ? localStorage.getItem('musclecraft_user_id') || localStorage.getItem('ironforge_user_id')
-          : null;
-      const res = await fetch(`/api/auth/session${storedId ? `?userId=${storedId}` : ''}`);
+      const res = await fetch('/api/auth/session', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        setCurrentUser(data.user);
+        setCurrentUser(data.user || null);
         setAvailablePersonas(data.availablePersonas || []);
+        if (typeof window !== 'undefined') {
+          if (data.user?.id) {
+            localStorage.setItem('musclecraft_user_id', data.user.id);
+          } else {
+            localStorage.removeItem('musclecraft_user_id');
+            localStorage.removeItem('ironforge_user_id');
+          }
+        }
       }
     } catch (err) {
       console.error('Failed to load session:', err);
@@ -162,17 +166,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem('musclecraft_user_id');
       localStorage.removeItem('ironforge_user_id');
     }
+    fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
   };
 
   const refreshUser = async () => {
-    if (!currentUser) return;
     try {
-      const res = await fetch(`/api/auth/session?userId=${encodeURIComponent(currentUser.id)}`);
+      const res = await fetch('/api/auth/session', { cache: 'no-store' });
       if (res.ok) {
         const data = await res.json();
-        if (data.user) {
-          setCurrentUser(data.user);
-        }
+        setCurrentUser(data.user || null);
       }
     } catch (err) {
       console.error('Failed to refresh session:', err);

@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getR2Credentials, uploadToR2 } from '@/lib/storage/cloudflare-r2';
-import { supabaseServer, isServerSupabaseConfigured } from '@/lib/supabase/server';
-import { AuthService } from '@/lib/services/auth-service';
+import { supabaseServer, isServerSupabaseConfigured, resolveServerUser } from '@/lib/supabase/server';
 import fs from 'fs';
 import path from 'path';
 
@@ -12,30 +11,10 @@ export const maxDuration = 30;
 const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp', '.avif']);
 const MAX_THUMBNAIL_BYTES = 10 * 1024 * 1024; // 10 MB
 
-async function isAuthorizedUploader(userId?: string | null): Promise<boolean> {
-  if (!userId) return false;
-  const localUser = AuthService.getCurrentUser(userId);
-  if (localUser) return localUser.role === 'admin' || localUser.role === 'instructor';
-
-  if (isServerSupabaseConfigured && supabaseServer) {
-    try {
-      const { data } = await supabaseServer
-        .from('profiles')
-        .select('role')
-        .eq('id', userId)
-        .maybeSingle();
-      return data?.role === 'admin' || data?.role === 'instructor';
-    } catch (_) {}
-  }
-  return false;
-}
-
 export async function POST(req: NextRequest) {
   try {
-    const { searchParams } = new URL(req.url);
-    const userId = searchParams.get('userId');
-
-    if (!(await isAuthorizedUploader(userId))) {
+    const caller = await resolveServerUser();
+    if (!caller || caller.id === 'anon_client' || (caller.role !== 'admin' && caller.role !== 'instructor')) {
       return NextResponse.json(
         { error: 'Forbidden: Only coaches and administrators can upload video thumbnails.' },
         { status: 403 }
